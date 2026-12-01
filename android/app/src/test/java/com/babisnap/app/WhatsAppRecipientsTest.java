@@ -571,6 +571,50 @@ public class WhatsAppRecipientsTest {
         assertTrue(WhatsAppRecipients.matchAmong("תמרי", book).one());
     }
 
+    @Test public void messageWordsStartingWithLamedAreNotTheRecipient() {
+        List<WhatsAppRecipients.Contact> book = Arrays.asList(
+            named("תמרי", "0501111111"),
+            full("מיה לוי", "מיה", "לוי", "0503333333"),
+            named("ליאת", "0505555555"),
+            full("דני כהן", "דני", "כהן", "0502222222"));
+
+        split("וואטסאפ לילה טוב לתמרי", book, "תמרי", "לילה טוב", WhatsAppRecipients.MatchCode.ONE);
+        assertEquals("תמרי", WhatsAppRecipients.parse("וואטסאפ לילה טוב לתמרי").name);
+        assertEquals("לילה טוב", WhatsAppRecipients.parse("וואטסאפ לילה טוב לתמרי").body);
+
+        WhatsAppRecipients.Resolution why = WhatsAppRecipients.resolve("וואטסאפ למה לא ענית לתמרי", book);
+        assertEquals("תמרי", why.command.name);
+        assertEquals("למה לא ענית", why.command.body);
+        assertTrue(why.matches.one());
+        assertEquals("תמרי", why.matches.hits.get(0).displayName);
+        assertNotEquals("מיה לוי", why.matches.hits.get(0).displayName);
+
+        split("וואטסאפ לפני שעה שלחתי לתמרי", book, "תמרי", "לפני שעה שלחתי", WhatsAppRecipients.MatchCode.ONE);
+        split("לילה טוב לתמרי בוואטסאפ", book, "תמרי", "לילה טוב", WhatsAppRecipients.MatchCode.ONE);
+        assertEquals("תמרי", WhatsAppRecipients.parse("לילה טוב לתמרי בוואטסאפ").name);
+        assertEquals("לילה טוב", WhatsAppRecipients.parse("לילה טוב לתמרי בוואטסאפ").body);
+
+        split("וואטסאפ ליאת מה שלומך", book, "ליאת", "מה שלומך", WhatsAppRecipients.MatchCode.ONE);
+        split("וואטסאפ לליאת מה שלומך", book, "ליאת", "מה שלומך", WhatsAppRecipients.MatchCode.ONE);
+        split("וואטסאפ ל-ליאת מה שלומך", book, "ליאת", "מה שלומך", WhatsAppRecipients.MatchCode.ONE);
+        split("וואטסאפ ל ליאת מה שלומך", book, "ליאת", "מה שלומך", WhatsAppRecipients.MatchCode.ONE);
+    }
+
+    @Test public void callDialNameExtractionStaysTheSame() {
+        List<WhatsAppRecipients.Contact> book = Arrays.asList(
+            named("תמרי", "0501111111"),
+            named("ליאת", "0505555555"),
+            full("דני כהן", "דני", "כהן", "0502222222"));
+        assertEquals("תמרי", CallDial.nameOf(Classifier.normalize("תתקשר לתמרי")));
+        assertEquals("ליאת", CallDial.nameOf(Classifier.normalize("תתקשר לליאת")));
+        assertEquals("דני כהן", CallDial.nameOf(Classifier.normalize("תתקשר לדני כהן")));
+        assertTrue(CallDial.matchNames(java.util.Collections.singletonList("תמרי"), book).one());
+        assertTrue(CallDial.matchNames(java.util.Collections.singletonList("ליאת"), book).one());
+        WhatsAppRecipients.Matches dani = CallDial.matchNames(java.util.Collections.singletonList("דני כהן"), book);
+        assertTrue(dani.one());
+        assertEquals("דני כהן", dani.hits.get(0).displayName);
+    }
+
     private static WhatsAppRecipients.Contact named(String name, String phone) {
         return new WhatsAppRecipients.Contact(name, name, "", "", Collections.singletonList(mobile(phone)));
     }

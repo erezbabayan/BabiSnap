@@ -320,6 +320,22 @@ public final class WhatsAppRecipients {
      * that is a strong name (exact, all content words, or a higher partial score) and leaves the rest in the body.
      */
     public static Resolution resolve(String utterance, List<Contact> contacts) {
+        List<Contact> list = withNumber(contacts);
+        Resolution best = null;
+        int bestDist = Integer.MAX_VALUE;
+        for (PersonTry tryPerson : personTries(utterance)) {
+            Command cmd = tryPerson.cmd;
+            if (cmd.target != Target.PERSON || cmd.name.isEmpty()) continue;
+            String longKey = longestPersonKey(cmd);
+            Matches m = matchAmong(longKey, list, true);
+            String used = m.usedKey != null && !m.usedKey.isEmpty() ? m.usedKey : cmd.name;
+            Resolution r = new Resolution(withConsumedName(cmd, used), m);
+            if (betterPerson(best, bestDist, r, tryPerson.distance)) {
+                best = r;
+                bestDist = tryPerson.distance;
+            }
+        }
+        if (best != null && best.matches.code != MatchCode.NONE) return best;
         Command cmd = parse(utterance);
         if (cmd.target == Target.NONE) {
             Resolution bare = resolveBareName(utterance, contacts);
@@ -328,7 +344,7 @@ public final class WhatsAppRecipients {
         if (cmd.target != Target.PERSON || cmd.name.isEmpty()) return new Resolution(cmd, none());
         String longKey = longestPersonKey(cmd);
         // The words after the name are the message here, so one saved first name confirms on its own.
-        Matches m = matchAmong(longKey, withNumber(contacts), true);
+        Matches m = matchAmong(longKey, list, true);
         String used = m.usedKey != null && !m.usedKey.isEmpty() ? m.usedKey : cmd.name;
         return new Resolution(withConsumedName(cmd, used), m);
     }
@@ -870,7 +886,22 @@ public final class WhatsAppRecipients {
         Span(int start, int end, String name) { this.start = start; this.end = end; this.name = name; }
     }
 
-    private static Span personSpan(String left) {
+    /** Words like «לילה» / «למה» / «לפני» are the message, not a recipient — same list as CallDial. */
+    private static boolean recipientStop(String word) {
+        if (word == null) return true;
+        String w = word.trim();
+        if (w.startsWith("ל-") && w.length() > 2) w = "ל" + w.substring(2);
+        return w.isEmpty() || Classifier.NOT_VERBS.contains(w);
+    }
+
+    private static String rawWord(String text, int start) {
+        if (text == null || start < 0 || start >= text.length()) return "";
+        int i = start;
+        while (i < text.length() && !Character.isWhitespace(text.charAt(i))) i++;
+        return text.substring(start, i);
+    }
+
+    private static List<Span> personSpans(String left) {
         int channelAt = channelStart(left);
         List<Span> found = new ArrayList<>();
         Matcher el = EL.matcher(left);
@@ -878,6 +909,7 @@ public final class WhatsAppRecipients {
             Span s = spanAt(left, el.start(1), el.start(1), el.end(1), channelAt);
             int from = el.start();
             if (from < left.length() && Character.isWhitespace(left.charAt(from))) from++;
+            if (recipientStop(s.name) || recipientStop("ל" + s.name)) continue;
             found.add(new Span(from, s.end, s.name));
         }
         Matcher lam = LAMED.matcher(left);
@@ -885,8 +917,15 @@ public final class WhatsAppRecipients {
             if (lam.group(1).startsWith("קבוצ")) continue;
             int lamed = lam.start();
             if (lamed < left.length() && Character.isWhitespace(left.charAt(lamed))) lamed++;
+            if (recipientStop(rawWord(left, lamed))) continue;
             found.add(spanAt(left, lamed, lam.start(1), lam.end(1), channelAt));
         }
+        return found;
+    }
+
+    private static Span personSpan(String left) {
+        int channelAt = channelStart(left);
+        List<Span> found = personSpans(left);
         if (found.isEmpty()) return null;
         boolean anyBefore = false;
         if (channelAt >= 0) for (Span s : found) if (s.start < channelAt) anyBefore = true;
@@ -900,6 +939,76 @@ public final class WhatsAppRecipients {
         }
         return best;
     }
+
+    /** One ל/אל candidate, including the unstripped word («ליאת») when no extra ל was said. */
+    private static final class PersonTry {
+        final Command cmd;
+        final int distance;
+        PersonTry(Command cmd, int distance) { this.cmd = cmd; this.distance = distance; }
+    }
+
+    private static List<PersonTry> personTries(String utterance) {
+        String prepared = prep(utterance);
+        int bar = prepared.indexOf('¦');
+        String left = side(bar < 0 ? prepared : prepared.substring(0, bar));
+        String right = bar < 0 ? null : side(prepared.substring(bar + 1));
+        int channelAt = channelStart(left);
+        List<PersonTry> out = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        for (Span s : personSpans(left)) {
+            addPersonTry(out, seen, left, right, s, channelAt);
+            String unstripped = unstrippedLamedName(left, s);
+            if (unstripped != null && !unstripped.equals(s.name))
+                addPersonTry(out, seen, left, right, new Span(s.start, s.end, unstripped), channelAt);
+        }
+        return out;
+    }
+
+    private static void addPersonTry(List<PersonTry> out, Set<String> seen,
+                                     String left, String right, Span s, int channelAt) {
+        if (s == null || s.name.isEmpty()) return;
+        String body = right != null ? cleanBody(stripChannel(right)) : bodyWithout(left, s.start, s.end, s.name);
+        String key = s.name + "\t" + body;
+        if (!seen.add(key)) return;
+        out.add(new PersonTry(new Command(Target.PERSON, s.name, body), distance(s, channelAt)));
+    }
+
+    /**
+     * The spoken word including its own leading ל («ליאת»), when that ל was not an extra
+     * preposition («לליאת», «ל-ליאת», «ל ליאת»). Null when there is nothing to add.
+     */
+    private static String unstrippedLamedName(String left, Span s) {
+        String word = rawWord(left, s.start);
+        if (word.startsWith("ל-") || word.length() < 3 || word.charAt(0) != 'ל') return null;
+        String first = s.name.trim().split("\\s+")[0];
+        if (first.isEmpty() || !word.equals("ל" + first)) return null;
+        String rest = s.name.trim().substring(first.length()).trim();
+        return rest.isEmpty() ? word : word + " " + rest;
+    }
+
+    /** Unique exact contact first, then any unique contact, then a picker. Closer to the channel word wins a tie. */
+    private static boolean betterPerson(Resolution current, int currentDist, Resolution next, int nextDist) {
+        if (next == null || next.matches.code == MatchCode.NONE) return false;
+        if (current == null || current.matches.code == MatchCode.NONE) return true;
+        int a = personRank(current), b = personRank(next);
+        if (b != a) return b < a;
+        return nextDist < currentDist;
+    }
+
+    private static int personRank(Resolution r) {
+        if (r.matches.one() && exactPerson(r)) return 0;
+        if (r.matches.one()) return 1;
+        if (r.matches.code == MatchCode.MANY) return 2;
+        return 9;
+    }
+
+    private static boolean exactPerson(Resolution r) {
+        if (!r.matches.one()) return false;
+        String key = r.matches.usedKey != null && !r.matches.usedKey.isEmpty() ? r.matches.usedKey : r.command.name;
+        return exactFull(key, r.matches.hits.get(0));
+    }
+
+
 
     private static Span spanAt(String text, int cutStart, int tokenStart, int tokenEnd, int channelAt) {
         String name = text.substring(tokenStart, tokenEnd);
