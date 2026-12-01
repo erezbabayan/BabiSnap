@@ -590,7 +590,8 @@ public class VoiceActivity extends Activity {
         String time = p.optBoolean("timeDefaulted", true) || p.optBoolean("allDay", false) ? null : String.format(java.util.Locale.US, "%02d:%02d", p.optInt("hour"), p.optInt("minute"));
         String title = p.optString("titleFull", p.optString("title", "")).trim(); if (title.isEmpty()) title = spoken;
         pendingId = BabiTkJson.newClientId();
-        pendingBody = BabiTkJson.build(title, date, time, "", p.optString("location", ""), c.kind.api(), pendingId, spokenTags);
+        // notes = full transcript; short-title normalization is done on the BabiTk server, not here.
+        pendingBody = BabiTkJson.build(title, date, time, spoken, p.optString("location", ""), c.kind.api(), pendingId, spokenTags);
 
         setContentView(R.layout.card_saved);
         getWindow().setBackgroundDrawableResource(android.R.color.transparent);
