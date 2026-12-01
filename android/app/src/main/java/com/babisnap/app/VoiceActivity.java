@@ -89,6 +89,8 @@ public class VoiceActivity extends Activity {
         WhatsAppCapture.sweep(getCacheDir());
         setContentView(R.layout.activity_listen);
         getWindow().setBackgroundDrawableResource(android.R.color.transparent);
+        keepScreenOn(true);
+        setFinishOnTouchOutside(false);
         logo = findViewById(R.id.logo); halo = findViewById(R.id.halo);
         status = findViewById(R.id.status); partial = findViewById(R.id.partial);
         findViewById(R.id.cancel).setOnClickListener(v -> { ended = true; tick.removeCallbacks(ticker); stopRec(); dropDraft(); done(null); });
@@ -282,6 +284,7 @@ public class VoiceActivity extends Activity {
     @Override protected void onDestroy() {
         ended = true; tick.removeCallbacks(ticker); ui.removeCallbacks(waExpire); ui.removeCallbacks(callExpire); stopRec();
         if (!waHandedOff) discardWa();
+        keepScreenOn(false);
         super.onDestroy();
     }
 
@@ -639,8 +642,17 @@ public class VoiceActivity extends Activity {
         if (waHandedOff && waLeft) finishWaShare();
     }
 
+    /** Listening, a voice take, and the WhatsApp confirm card must not go dark or close on an outside tap. */
+    private void keepScreenOn(boolean on) {
+        Window w = getWindow();
+        if (w == null) return;
+        if (on) w.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        else w.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    }
+
     private void done(String msg) {
         chooserOpen = false; ui.removeCallbacks(chooserExpire);
+        keepScreenOn(false);
         cardClosed = true; stopVoiceTake(); ui.removeCallbacks(closeCard); ui.removeCallbacks(commit); ui.removeCallbacks(pickerTimeout); ui.removeCallbacks(waExpire); ui.removeCallbacks(callExpire);
         if (waAnim != null) waAnim.cancel();
         stopCallFx();
@@ -994,7 +1006,8 @@ public class VoiceActivity extends Activity {
 
     /** The saved-card used for a meeting and for a BabiTk item. Undo text stays the layout's «ביטול (Undo)». */
     private void paintWaCard(String headline, String chipText, String summary, boolean counting) {
-        setFinishOnTouchOutside(true);
+        setFinishOnTouchOutside(false);
+        keepScreenOn(true);
         setContentView(R.layout.card_saved);
         getWindow().setBackgroundDrawableResource(android.R.color.transparent);
         DestIcon.head(findViewById(R.id.check), DestIcon.Dest.WHATSAPP);
