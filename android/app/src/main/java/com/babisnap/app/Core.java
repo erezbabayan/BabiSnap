@@ -52,6 +52,14 @@ public final class Core {
         return AuthorizationRequest.builder().setRequestedScopes(Collections.singletonList(new Scope(SCOPE))).build();
     }
 
+    /**
+     * Calendar events + read-only calendar list. Used ONLY when the user opens «יומנים» in Settings.
+     * Everything else (sign-in, recording, queue, sign-out) keeps using {@link #authRequest()} with the old single scope.
+     */
+    public static AuthorizationRequest authRequestWithList() {
+        return AuthorizationRequest.builder().setRequestedScopes(java.util.Arrays.asList(new Scope(SCOPE), new Scope(GCalLogic.SCOPE_LIST))).build();
+    }
+
     public static synchronized HebrewParser parser(Context c) throws Exception {
         if (parser == null) {
             try (InputStream in = c.getAssets().open("parser.js")) { parser = new HebrewParser(read(in)); }
@@ -77,11 +85,16 @@ public final class Core {
     static Resp insert(String token, JSONObject p, String spoken) throws Exception { return insert(token, p, spoken, null); }
 
     static Resp insert(String token, JSONObject p, String spoken, String babisnapId) throws Exception {
+        return insert(token, p, spoken, babisnapId, GCalLogic.PRIMARY);
+    }
+
+    /** Insert into calendars/{calendarId}/events. «primary» is the same URL as before. */
+    static Resp insert(String token, JSONObject p, String spoken, String babisnapId, String calendarId) throws Exception {
         String desc = "נוצר בהכתבה: " + spoken;
         String body = p.optBoolean("allDay", false)
                 ? EventJson.buildAllDay(p.getString("title"), p.getString("startStr"), p.optString("location", ""), desc, babisnapId)
                 : EventJson.build(p.getString("title"), p.getString("startStr"), p.getInt("durationMin"), p.optString("location", ""), desc, babisnapId);
-        return http("POST", EVENTS, token, body);
+        return http("POST", GCalLogic.eventsUrl(calendarId), token, body);
     }
 
     /** id of the event just created (from the insert response), or null. */
@@ -91,7 +104,11 @@ public final class Core {
 
     /** Stage-2 invites: adds the attendees and lets Google email them (sendUpdates=all). Same calendar.events scope. */
     static int addAttendees(String token, String eventId, java.util.List<String> emails) throws Exception {
-        String url = EVENTS + "/" + java.net.URLEncoder.encode(eventId, "UTF-8") + "?sendUpdates=all";
+        return addAttendees(token, eventId, emails, GCalLogic.PRIMARY);
+    }
+
+    static int addAttendees(String token, String eventId, java.util.List<String> emails, String calendarId) throws Exception {
+        String url = GCalLogic.eventsUrl(calendarId) + "/" + java.net.URLEncoder.encode(eventId, "UTF-8") + "?sendUpdates=all";
         return http("PATCH", url, token, EventJson.attendees(emails)).code;
     }
 
@@ -130,6 +147,16 @@ public final class Core {
         Resp r = http("GET", "https://www.googleapis.com/calendar/v3/calendars/primary/events?maxResults=1&fields=summary", token, null);
         if (r.code != 200) return null;
         return new JSONObject(r.body).optString("summary", null);
+    }
+
+    /** Writable calendars of the account (needs the calendar list scope). null = the call failed; the caller then stays on primary. */
+    static java.util.List<GCalLogic.Cal> fetchCalendars(String token) {
+        try {
+            Resp r = http("GET", "https://www.googleapis.com/calendar/v3/users/me/calendarList?minAccessRole=writer&maxResults=250"
+                + "&fields=items(id,summary,summaryOverride,accessRole,primary,deleted)", token, null);
+            if (r.code != 200) return null;
+            return GCalLogic.parseList(r.body);
+        } catch (Exception e) { return null; }
     }
 
     /** Revokes the Google grant behind an access token (token goes in the POST body, never in a URL). */

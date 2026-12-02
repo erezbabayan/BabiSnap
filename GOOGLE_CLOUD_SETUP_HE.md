@@ -19,6 +19,7 @@
 2. App name: `BabiSnap`. User support email: המייל שלך. ← Next.
 3. Audience: **External** ← Next. Contact email: המייל שלך ← Next ← אשר ← **Create**.
 4. **Data Access** (או Scopes) ← **Add or remove scopes** ← סמן `.../auth/calendar.events` (אפשר להדביק בתיבת הסינון: `https://www.googleapis.com/auth/calendar.events`) ← **Update** ← **Save**.
+   - **נדרש גם ליומנים מרובים:** `.../auth/calendar.calendarlist.readonly` (`https://www.googleapis.com/auth/calendar.calendarlist.readonly`). קריאה בלבד של רשימת היומנים. האפליקציה מבקשת אותו רק כשפותחים בהגדרות את השורה «יומנים», לא בהתחברות הרגילה. בלי הוספה כאן, מסך ההסכמה לא יציג אותו והבחירה ביומנים לא תעבוד (הפגישות ימשיכו ליומן הראשי).
 5. **Audience** ← **Test users** ← **Add users** ← הוסף את המייל שלך ואת המיילים של כל מי שישתמש (עד 100) ← **Save**.
 
 > **מצב Testing:** רק משתמשי הבדיקה שהוספת יכולים להתחבר. ייתכן שגוגל תבקש מהם לאשר שוב את הגישה בערך פעם בשבוע (זה מאפיין של מצב Testing).

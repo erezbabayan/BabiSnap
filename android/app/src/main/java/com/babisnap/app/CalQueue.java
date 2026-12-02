@@ -42,7 +42,7 @@ public final class CalQueue {
     private static final String SENT = "cal_sent_ids";
     private static final String LAST_ERR = "cal_last_error";
     private static final Object TOKEN_LOCK = new Object();
-    private static final int NOTIF_FAIL = 7101, NOTIF_AUTH = 7102;
+    private static final int NOTIF_FAIL = 7101, NOTIF_AUTH = 7102, NOTIF_FALLBACK = 7103;
 
     /** One meeting ready to write. emails may be empty; set later for picker-mode invites. */
     public static void enqueue(Context c, String clientId, String route, JSONObject parsed, String spoken, List<String> emails) {
@@ -51,13 +51,41 @@ public final class CalQueue {
 
     /** attendeesReady=false: insert now, patch invites later (contact picker). Meetings only — not WhatsApp. */
     public static void enqueue(Context c, String clientId, String route, JSONObject parsed, String spoken, List<String> emails, boolean attendeesReady) {
+        enqueue(c, clientId, route, parsed, spoken, emails, attendeesReady, null, null);
+    }
+
+    /**
+     * Same, with the Google calendars to write to (ids from {@link GCalLogic}; null/empty = primary, exactly the old item).
+     * One queue item per calendar, each with its own stable id, so a retry of one never duplicates or blocks another.
+     * Only the first item carries the invitees (guests get one invitation, not one per calendar). The device route ignores calendars.
+     */
+    public static void enqueue(Context c, String clientId, String route, JSONObject parsed, String spoken, List<String> emails, boolean attendeesReady,
+                               List<String> calendarIds, List<String> calendarLabels) {
         if (clientId == null || clientId.isEmpty() || parsed == null) return;
         if (parsed.optBoolean("whatsapp", false) || "whatsapp".equals(parsed.optString("type"))) return;
+        boolean device = CalQueueLogic.ROUTE_DEVICE.equals(route);
+        int n = device || calendarIds == null || calendarIds.isEmpty() ? 1 : calendarIds.size();
+        for (int i = 0; i < n; i++) {
+            String calId = device || calendarIds == null || i >= calendarIds.size() ? null : calendarIds.get(i);
+            String label = calendarLabels == null || i >= calendarLabels.size() ? null : calendarLabels.get(i);
+            enqueueOne(c, GCalLogic.childId(clientId, i), clientId, route, parsed, spoken, i == 0 ? emails : null,
+                attendeesReady, calId, label);
+        }
+    }
+
+    private static void enqueueOne(Context c, String clientId, String group, String route, JSONObject parsed, String spoken, List<String> emails,
+                                   boolean attendeesReady, String calendarId, String calendarLabel) {
         if (alreadySent(c, clientId)) { note(c, "אין"); return; }
         try {
             JSONObject o = new JSONObject();
             o.put("id", clientId);
             o.put("route", CalQueueLogic.ROUTE_DEVICE.equals(route) ? CalQueueLogic.ROUTE_DEVICE : CalQueueLogic.ROUTE_GOOGLE);
+            // fixed at record time; absent = primary (items queued by older versions, and every default-behaviour item)
+            if (calendarId != null && !calendarId.isEmpty() && !GCalLogic.PRIMARY.equals(calendarId)) {
+                o.put("calendarId", calendarId);
+                o.put("calendarLabel", calendarLabel == null ? "" : calendarLabel);
+                o.put("group", group);
+            }
             o.put("title", parsed.optString("title", ""));
             o.put("startStr", parsed.getString("startStr"));
             o.put("durationMin", parsed.optInt("durationMin", 60));
@@ -300,6 +328,26 @@ public final class CalQueue {
         }
     }
 
+    /** Soft notice: the meeting WAS saved (to primary), only the chosen calendar could not be used. */
+    static void notifyFallback(Context c, String body) {
+        ensureChannel(c);
+        Intent i = new Intent(c, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        PendingIntent pi = PendingIntent.getActivity(c, 2, i, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        android.app.Notification.Builder b = Build.VERSION.SDK_INT >= 26
+            ? new android.app.Notification.Builder(c, CalQueueLogic.NOTIF_CHANNEL)
+            : new android.app.Notification.Builder(c);
+        b.setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle(GCalLogic.FALLBACK_TITLE)
+            .setContentText(body)
+            .setStyle(new android.app.Notification.BigTextStyle().bigText(body))
+            .setAutoCancel(true)
+            .setContentIntent(pi);
+        NotificationManager nm = c.getSystemService(NotificationManager.class);
+        if (nm != null) {
+            try { nm.notify(NOTIF_FALLBACK, b.build()); } catch (SecurityException ignored) {}
+        }
+    }
+
     static void notifyAuth(Context c) {
         ensureChannel(c);
         Intent i = new Intent(c, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
@@ -383,15 +431,38 @@ public final class CalQueue {
                         return Result.success();
                     }
                     JSONObject p = toParsed(item);
-                    Core.Resp r = Core.insert(tok, p, item.optString("spoken"), id);
+                    // calendar fixed at record time; absent = primary (default behaviour, items from older versions)
+                    String calId = calendarOf(item);
+                    String key = item.optString("eventKey", id);
+                    Core.Resp r = Core.insert(tok, p, item.optString("spoken"), key, calId);
                     CalQueueLogic.Outcome out = CalQueueLogic.googleInsertOutcome(r.code);
-                    if (out == CalQueueLogic.Outcome.NEEDS_AUTH) {
+                    if (out == CalQueueLogic.Outcome.NEEDS_AUTH && !GCalLogic.shouldFallBack(calId, r.code, r.body)) {
                         // one silent refresh
                         String fresh = refreshToken(c, tok);
                         if (fresh == null) { needsAuth(c, id); return Result.success(); }
-                        r = Core.insert(fresh, p, item.optString("spoken"), id);
+                        r = Core.insert(fresh, p, item.optString("spoken"), key, calId);
                         out = CalQueueLogic.googleInsertOutcome(r.code);
                         tok = fresh;
+                    }
+                    if (GCalLogic.shouldFallBack(calId, r.code, r.body)) {
+                        // chosen calendar deleted / no write permission: write to primary instead, tell the user, never lose the meeting
+                        String label = item.optString("calendarLabel", "");
+                        String group = item.optString("group", id);
+                        GCalStore.forget(c, calId);
+                        update(c, id, o -> { o.put("calendarId", GCalLogic.PRIMARY); o.put("eventKey", group); o.put("fellBackFrom", label); });
+                        String msg = GCalLogic.fallbackMessage(label);
+                        note(c, msg);
+                        notifyFallback(c, msg);
+                        calId = GCalLogic.PRIMARY; key = group;
+                        r = Core.insert(tok, p, item.optString("spoken"), key, calId);
+                        out = CalQueueLogic.googleInsertOutcome(r.code);
+                        if (out == CalQueueLogic.Outcome.NEEDS_AUTH) {
+                            String fresh = refreshToken(c, tok);
+                            if (fresh == null) { needsAuth(c, id); return Result.success(); }
+                            r = Core.insert(fresh, p, item.optString("spoken"), key, calId);
+                            out = CalQueueLogic.googleInsertOutcome(r.code);
+                            tok = fresh;
+                        }
                     }
                     if (out == CalQueueLogic.Outcome.RETRY) {
                         note(c, "יומן גוגל לא זמין (" + r.code + "), ננסה שוב");
@@ -403,7 +474,7 @@ public final class CalQueue {
                     }
                     if (out == CalQueueLogic.Outcome.NEEDS_AUTH) { needsAuth(c, id); return Result.success(); }
                     // DONE
-                    final String eid = r.code == 409 ? CalQueueLogic.googleEventId(id) : Core.eventId(r);
+                    final String eid = r.code == 409 ? CalQueueLogic.googleEventId(key) : Core.eventId(r);
                     update(c, id, o -> {
                         o.put("inserted", true);
                         if (eid != null) o.put("eventId", eid);
@@ -441,12 +512,12 @@ public final class CalQueue {
                     if (tok == null) { needsAuth(c, id); return Result.success(); }
                     List<String> list = new ArrayList<>();
                     for (int i = 0; i < emails.length(); i++) list.add(emails.optString(i));
-                    int code = Core.addAttendees(tok, eventId, list);
+                    int code = Core.addAttendees(tok, eventId, list, calendarOf(item));
                     CalQueueLogic.Outcome po = CalQueueLogic.googlePatchOutcome(code);
                     if (po == CalQueueLogic.Outcome.NEEDS_AUTH) {
                         String fresh = refreshToken(c, tok);
                         if (fresh == null) { needsAuth(c, id); return Result.success(); }
-                        code = Core.addAttendees(fresh, eventId, list);
+                        code = Core.addAttendees(fresh, eventId, list, calendarOf(item));
                         po = CalQueueLogic.googlePatchOutcome(code);
                     }
                     if (po == CalQueueLogic.Outcome.RETRY) return Result.retry();
@@ -469,6 +540,12 @@ public final class CalQueue {
                 note(c, "יומן גוגל: " + e.getClass().getSimpleName());
                 return Result.retry();
             }
+        }
+
+        /** Calendar of a queue item: stored at record time; items without it are primary. */
+        private static String calendarOf(JSONObject item) {
+            String id = item.optString("calendarId", GCalLogic.PRIMARY);
+            return id.isEmpty() ? GCalLogic.PRIMARY : id;
         }
 
         private static JSONObject toParsed(JSONObject item) throws Exception {
