@@ -316,6 +316,7 @@ public class VoiceActivity extends Activity {
         if (dest == RouteGate.Dest.CALL) { showCall(c); return; }
         discardWa();
         if (dest != RouteGate.Dest.CALENDAR) { showSaved(c); return; }
+        c = routeGoogleCalendars(c);
         // Re-parse the text after destination/command words were stripped, so "יומן" / "לקלנדר" never stay in the title.
         try {
             if (c.stripped.isEmpty()) {
@@ -330,6 +331,91 @@ public class VoiceActivity extends Activity {
             dropDraft(); done(DeviceCalendar.ERR_UNAVAILABLE); return;
         }
         showMeeting();
+    }
+
+    // ---- several Google calendars («יומנים»). All empty/inactive unless the user chose beyond primary in Settings. ----
+    private final List<GCalLogic.Cal> calEnabled = new ArrayList<>();
+    private final List<GCalLogic.Cal> calTargets = new ArrayList<>();
+    private final List<List<GCalLogic.Cal>> calAmbiguous = new ArrayList<>();
+    private GCalLogic.Cal calDefault;
+    private TextView calChip;
+    private android.animation.ObjectAnimator meetingBarAnim;
+
+    /**
+     * Reads «ביומן עבודה» from the sentence and removes the calendar name from the text the classifier/parser see
+     * (the word «ביומן» stays, so classification is the same as for «ביומן» alone; day/time parsing is untouched).
+     * Does nothing (returns c) when the feature is not active, the device calendar is the destination, or no enabled calendar is named.
+     */
+    private Classifier.Result routeGoogleCalendars(Classifier.Result c) {
+        calEnabled.clear(); calTargets.clear(); calAmbiguous.clear(); calDefault = null;
+        try {
+            if (DeviceCalendarLogic.DEVICE.equals(Core.prefs(this).getString(DeviceCalendar.PREF_DEST, DeviceCalendarLogic.GOOGLE))) return c;
+            if (!GCalStore.active(this)) return c;
+            calEnabled.addAll(GCalStore.enabled(this));
+            calDefault = GCalStore.defaultCal(this);
+            GCalLogic.Routing rt = GCalLogic.route(spoken, calEnabled);
+            if (!rt.matched) return c;
+            calTargets.addAll(rt.targets); calAmbiguous.addAll(rt.ambiguous);
+            boolean explicitTime = !parsed.optBoolean("timeDefaulted", true) || parsed.optBoolean("allDay", false);
+            Classifier.Result c2 = Classifier.classify(rt.text, explicitTime, Core.whatsAppEnabled(this));
+            return RouteGate.dest(c2.kind) == RouteGate.Dest.CALENDAR ? c2 : c;
+        } catch (Exception e) {
+            // never break recording → Calendar: any problem here = old behaviour (primary)
+            calEnabled.clear(); calTargets.clear(); calAmbiguous.clear(); calDefault = null;
+            return c;
+        }
+    }
+
+    private boolean useCalendars() { return meetingRoute == DeviceCalendarLogic.Route.GOOGLE && !calEnabled.isEmpty(); }
+
+    private List<GCalLogic.Cal> currentTargets() { return GCalLogic.targetsFor(calTargets, calDefault); }
+
+    private void showCalendarChip(boolean editable) {
+        if (!useCalendars()) return;
+        TextView base = findViewById(R.id.chip);
+        android.view.ViewGroup parent = (android.view.ViewGroup) base.getParent();
+        calChip = new TextView(this);
+        calChip.setTextSize(12); calChip.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        calChip.setPadding(base.getPaddingLeft(), base.getPaddingTop(), base.getPaddingRight(), base.getPaddingBottom());
+        DestIcon.chip(calChip, DestIcon.Dest.CALENDAR); // the shared calendar icon, same as the card head
+        LinearLayout wrap = new LinearLayout(this);
+        wrap.setGravity(Gravity.CENTER); wrap.setMinimumHeight(InviteViews.dp(this, 48));
+        wrap.addView(calChip, new LinearLayout.LayoutParams(-2, -2));
+        parent.addView(wrap, parent.indexOfChild(base) + 1, new LinearLayout.LayoutParams(-2, -2));
+        if (editable) wrap.setOnClickListener(v -> openCalendarMenu());
+        updateCalChip(editable);
+    }
+
+    private void updateCalChip(boolean editable) {
+        if (calChip == null) return;
+        String t = !calAmbiguous.isEmpty() ? GCalLogic.CHIP_PICK : GCalLogic.chipText(currentTargets()) + (editable ? " ▾" : "");
+        calChip.setText(t);
+        calChip.setContentDescription(t);
+    }
+
+    /** Tap the calendar chip: pick the calendar for this meeting before it is saved (one tap + one choice). */
+    private void openCalendarMenu() {
+        if (calChip == null || committed || cardClosed) return;
+        ui.removeCallbacks(commit);
+        if (meetingBarAnim != null) meetingBarAnim.cancel();
+        android.widget.PopupMenu m = new android.widget.PopupMenu(this, calChip);
+        for (int i = 0; i < calEnabled.size(); i++) m.getMenu().add(0, i, i, calEnabled.get(i).label());
+        m.setOnMenuItemClickListener(it -> {
+            calTargets.clear(); calTargets.add(calEnabled.get(it.getItemId())); calAmbiguous.clear();
+            updateCalChip(true);
+            return true;
+        });
+        m.setOnDismissListener(pm -> { if (!committed && !cardClosed) restartMeetingCountdown(); });
+        m.show();
+    }
+
+    private void restartMeetingCountdown() {
+        android.widget.ProgressBar bar = findViewById(R.id.countdown);
+        if (bar == null) return;
+        ui.removeCallbacks(commit);
+        meetingBarAnim = android.animation.ObjectAnimator.ofInt(bar, "progress", (int) UNDO_MS, 0).setDuration(UNDO_MS);
+        meetingBarAnim.start();
+        ui.postDelayed(commit, UNDO_MS);
     }
 
     /** Capture a durable draft as soon as we know it is a meeting — survives leave-before-card. */
@@ -375,6 +461,12 @@ public class VoiceActivity extends Activity {
             ? CalQueueLogic.ROUTE_DEVICE : CalQueueLogic.ROUTE_GOOGLE;
         List<String> emails = attendeesReady ? InviteFlow.attendees(invitees) : new ArrayList<>();
         jobClientId = draftId;
+        if (useCalendars()) {
+            // calendar(s) fixed now and stored in the queue item(s); primary first, one item per calendar
+            List<GCalLogic.Cal> w = GCalLogic.writeOrder(currentTargets());
+            CalQueue.enqueue(getApplicationContext(), draftId, route, parsed, spoken, emails, attendeesReady, GCalLogic.ids(w), GCalLogic.labels(w));
+            return;
+        }
         CalQueue.enqueue(getApplicationContext(), draftId, route, parsed, spoken, emails, attendeesReady);
     }
 
@@ -516,14 +608,22 @@ public class VoiceActivity extends Activity {
         DestIcon.chip(chip, DestIcon.Dest.CALENDAR);
         ((TextView) findViewById(R.id.summary)).setText(CardText.meeting(p.optString("title"), p.optInt("d"), p.optInt("m"), p.optInt("y"),
             p.optInt("hour"), p.optInt("minute"), p.optBoolean("timeDefaulted"), p.optBoolean("allDay"), p.optString("location", "")));
-        if (InviteFlow.needsPicker(invitees)) { startPickers(); return; }
+        calChip = null;
+        if (InviteFlow.needsPicker(invitees)) { showCalendarChip(false); startPickers(); return; }
+        showCalendarChip(true);
         renderInvites();
         android.widget.ProgressBar bar = findViewById(R.id.countdown);
-        android.animation.ObjectAnimator.ofInt(bar, "progress", (int) UNDO_MS, 0).setDuration(UNDO_MS).start();
         pendingMeeting = true;
         findViewById(R.id.undo).setOnClickListener(v -> {
-            ui.removeCallbacks(commit); dropDraft(); done("בוטל – לא נרשם ביומן");
+            ui.removeCallbacks(commit); if (meetingBarAnim != null) meetingBarAnim.cancel(); dropDraft(); done("בוטל – לא נרשם ביומן");
         });
+        if (calChip != null && !calAmbiguous.isEmpty()) {
+            // a name fitted two calendars: wait for the choice (the countdown starts after it); leaving the card saves to the default
+            calChip.post(this::openCalendarMenu);
+            return;
+        }
+        meetingBarAnim = android.animation.ObjectAnimator.ofInt(bar, "progress", (int) UNDO_MS, 0).setDuration(UNDO_MS);
+        meetingBarAnim.start();
         ui.postDelayed(commit, UNDO_MS);
     }
 
