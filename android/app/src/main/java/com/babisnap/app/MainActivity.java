@@ -71,26 +71,34 @@ public class MainActivity extends Activity {
         super.onResume();
         if (content == null) return;
         render(); // permissions may have changed in App info
-        if (!askMic) { maybeAskCallOnce(); return; }
-        askMic = false;
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) { maybeAskCallOnce(); return; }
-        if (isBlocked(this, Manifest.permission.RECORD_AUDIO)) {
-            Toast.makeText(this, "הרשאות ← מיקרופון ← אפשר", Toast.LENGTH_LONG).show();
-            openAppInfo();
-        } else requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_MIC);
+        if (askMic) {
+            askMic = false;
+            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                if (isBlocked(this, Manifest.permission.RECORD_AUDIO)) {
+                    Toast.makeText(this, "הרשאות ← מיקרופון ← אפשר", Toast.LENGTH_LONG).show();
+                    openAppInfo();
+                } else requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_MIC);
+                return; // do not cover the mic prompt with «מה חדש»
+            }
+        }
+        if (maybeAskCallOnce()) return; // system CALL_PHONE dialog first
+        // After the settings layout has settled, and never during recording / pairing.
+        content.post(() -> WhatsNew.maybeShow(this));
     }
 
     /**
      * «אישור לבצע שיחות» is on by default, so Settings shows the system CALL_PHONE prompt once.
      * Never from the call card. A denial goes through the existing REQ_CALL result: the toggle is saved off.
+     * @return true if the system CALL_PHONE prompt was launched.
      */
-    private void maybeAskCallOnce() {
+    private boolean maybeAskCallOnce() {
         boolean granted = checkSelfPermission(Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED;
         boolean asked = Core.prefs(this).getBoolean(CallDial.PREF_ASKED, false);
         if (!CallDial.askOnce(CallDial.directPref(Core.prefs(this)), granted, asked,
-                isBlocked(this, Manifest.permission.CALL_PHONE))) return;
+                isBlocked(this, Manifest.permission.CALL_PHONE))) return false;
         Core.prefs(this).edit().putBoolean(CallDial.PREF_ASKED, true).apply();
         requestPermissions(new String[]{Manifest.permission.CALL_PHONE}, REQ_CALL);
+        return true;
     }
 
     private void render() {
