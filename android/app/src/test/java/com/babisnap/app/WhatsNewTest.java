@@ -1,9 +1,41 @@
 package com.babisnap.app;
 
 import static org.junit.Assert.*;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
 import org.junit.Test;
 
 public class WhatsNewTest {
+
+    private static final String[] A = {"a"};
+    private static final String[] B = {"b"};
+    private static final String[] C = {"c"};
+    private static final String[] D = {"d"};
+
+    /** Fixture: 2.50, 2.51, 2.53 (2.52 missing) plus an empty 2.54 to test a no-note gap. */
+    private static Map<String, String[]> known() {
+        LinkedHashMap<String, String[]> m = new LinkedHashMap<>();
+        m.put("2.50", A);
+        m.put("2.51", B);
+        m.put("2.53", C);
+        m.put("2.54", new String[0]); // listed but no notes
+        m.put("2.55", D);
+        return m;
+    }
+
+    private static List<String> versions(List<WhatsNew.Section> sections) {
+        List<String> v = new ArrayList<>();
+        for (WhatsNew.Section s : sections) v.add(s.version);
+        return v;
+    }
+
+    private static List<WhatsNew.Section> range(String seen, String current, boolean upgrade) {
+        return WhatsNew.sections(seen, current, upgrade, known());
+    }
 
     @Test public void notesFor250MatchApprovedText() {
         String[] n = WhatsNew.notesFor("2.50");
@@ -24,8 +56,18 @@ public class WhatsNewTest {
         assertSame(WhatsNew.NOTES_2_51, n);
     }
 
+    @Test public void notesFor252MatchApprovedText() {
+        String[] n = WhatsNew.notesFor("2.52");
+        assertArrayEquals(new String[]{"חלון מה חדש מציג עכשיו גם חידושים שפספסת בגרסאות שדילגת עליהן"}, n);
+        assertArrayEquals(n, WhatsNew.notesFor("v2.52"));
+        assertSame(WhatsNew.NOTES_2_52, n);
+        // Real registry: 2.52 is the newest entry and comes first when skipping from 2.51.
+        assertEquals(List.of("2.52"), versions(WhatsNew.sections("2.51", "2.52", true)));
+        assertEquals(List.of("2.52", "2.51", "2.50"), versions(WhatsNew.sections(null, "2.52", true)));
+    }
+
     @Test public void versionWithoutNotesShowsNothing() {
-        assertEquals(0, WhatsNew.notesFor("2.52").length);
+        assertEquals(0, WhatsNew.notesFor("2.53").length);
         assertEquals(0, WhatsNew.notesFor("2.49").length);
         assertEquals(0, WhatsNew.notesFor("").length);
         assertEquals(0, WhatsNew.notesFor(null).length);
@@ -34,6 +76,9 @@ public class WhatsNewTest {
     @Test public void titleUsesCleanVersionName() {
         assertEquals("מה חדש בגרסה 2.50", WhatsNew.title("2.50"));
         assertEquals("מה חדש בגרסה 2.50", WhatsNew.title("v2.50"));
+        assertEquals("מה חדש בגרסה 2.51", WhatsNew.title("2.51", 1));
+        assertEquals("מה חדש", WhatsNew.title("2.51", 2));
+        assertEquals("גרסה 2.50", WhatsNew.heading("v2.50"));
         assertEquals("הבנתי", WhatsNew.BTN);
     }
 
@@ -44,31 +89,105 @@ public class WhatsNewTest {
         assertTrue(WhatsNew.isUpgrade(1, 2));
     }
 
+    @Test public void skippedVersionsAreNewestFirst() {
+        assertEquals(List.of("2.55", "2.53", "2.51"), versions(range("2.50", "2.55", true)));
+        assertArrayEquals(D, range("2.50", "2.55", true).get(0).notes);
+        assertArrayEquals(C, range("2.50", "2.55", true).get(1).notes);
+        assertArrayEquals(B, range("2.50", "2.55", true).get(2).notes);
+    }
+
+    @Test public void oneVersionUpdateShowsOnlyThatVersion() {
+        List<WhatsNew.Section> s = range("2.50", "2.51", true);
+        assertEquals(List.of("2.51"), versions(s));
+        assertArrayEquals(B, s.get(0).notes);
+        assertEquals(List.of("2.51"), versions(WhatsNew.sections("2.50", "2.51", true))); // real registry
+    }
+
+    @Test public void alreadyOnThisVersionShowsNothing() {
+        assertTrue(range("2.51", "2.51", true).isEmpty());
+        assertTrue(range("2.55", "2.55", false).isEmpty());
+    }
+
+    @Test public void downgradeShowsNothing() {
+        assertTrue(range("2.55", "2.51", true).isEmpty());
+        assertTrue(range("2.51", "2.50", true).isEmpty());
+        assertTrue(WhatsNew.sections("2.51", "2.50", true).isEmpty());
+    }
+
+    @Test public void unknownOrEmptyVersionsInBetweenAreSkipped() {
+        // 2.52 is absent from the map; 2.54 is listed with empty notes.
+        assertEquals(List.of("2.53", "2.51"), versions(range("2.50", "2.53", true)));
+        assertEquals(List.of("2.53"), versions(range("2.51", "2.54", true)));
+        assertEquals(List.of("2.55", "2.53"), versions(range("2.51", "2.55", true)));
+    }
+
+    @Test public void freshInstallShowsNothing() {
+        assertTrue(range(null, "2.55", false).isEmpty());
+        assertTrue(range("", "2.51", false).isEmpty());
+        assertTrue(WhatsNew.sections(null, "2.51", false).isEmpty());
+    }
+
+    @Test public void upgradeWithNoLastSeenShowsFromFirstKnownUpToInstalled() {
+        // Coming from 2.49 (or older): no pref, treated as an upgrade. 2.50 is the first with notes.
+        assertEquals(List.of("2.51", "2.50"), versions(range(null, "2.51", true)));
+        assertEquals(List.of("2.53", "2.51", "2.50"), versions(range(null, "2.53", true)));
+        assertEquals(List.of("2.50"), versions(range(null, "2.50", true)));
+        assertEquals(List.of("2.51", "2.50"), versions(WhatsNew.sections(null, "2.51", true)));
+    }
+
+    @Test public void noNotesInRangeShowsNothing() {
+        assertTrue(range("2.55", "2.60", true).isEmpty()); // current is past the last known notes
+        assertTrue(range("2.53", "2.54", true).isEmpty()); // only the empty 2.54 sits in the range
+        LinkedHashMap<String, String[]> laterOnly = new LinkedHashMap<>();
+        laterOnly.put("2.50", A);
+        assertTrue(WhatsNew.sections("2.50", "2.52", true, laterOnly).isEmpty());
+    }
+
+    @Test public void rangeIgnoresVersionsNewerThanInstalled() {
+        assertEquals(List.of("2.51", "2.50"), versions(range(null, "2.51", true)));
+        assertFalse(versions(range(null, "2.51", true)).contains("2.53"));
+    }
+
     @Test public void alreadySeenCurrentVersionIsSkipped() {
-        assertEquals(WhatsNew.Action.SKIP, WhatsNew.decide(63, 63, true, true));
-        assertEquals(WhatsNew.Action.SKIP, WhatsNew.decide(63, 63, false, false));
+        assertEquals(WhatsNew.Action.SKIP, WhatsNew.decide(63, 63, "2.50", "2.50", true));
+        assertEquals(WhatsNew.Action.SKIP, WhatsNew.decide(64, 64, "2.51", "2.51", false));
     }
 
     @Test public void freshInstallWithNoStoredValueStoresSilently() {
-        // No pref, firstInstallTime == lastUpdateTime → new user, even if this version has notes.
-        assertEquals(WhatsNew.Action.STORE_SILENT, WhatsNew.decide(null, 63, true, false));
-        assertEquals(WhatsNew.Action.STORE_SILENT, WhatsNew.decide(null, 63, false, false));
+        assertEquals(WhatsNew.Action.STORE_SILENT, WhatsNew.decide(null, 64, null, "2.51", false));
+        assertEquals(WhatsNew.Action.STORE_SILENT, WhatsNew.decide(null, 63, null, "2.50", false));
     }
 
-    @Test public void upgradeWithNoStoredValueShowsWhenNotesExist() {
+    @Test public void upgradeWithNoStoredValueShowsKnownNotes() {
         // Users coming from 2.49 (or earlier) have no pref; lastUpdateTime > firstInstallTime.
-        assertEquals(WhatsNew.Action.SHOW, WhatsNew.decide(null, 63, true, true));
-        // Same situation but this version has no notes → just record it as seen.
-        assertEquals(WhatsNew.Action.STORE_SILENT, WhatsNew.decide(null, 64, false, true));
+        assertEquals(WhatsNew.Action.SHOW, WhatsNew.decide(null, 63, null, "2.50", true));
+        assertEquals(WhatsNew.Action.SHOW, WhatsNew.decide(null, 64, null, "2.51", true));
+        // Installed version older than the first known notes → nothing to show.
+        assertEquals(WhatsNew.Action.STORE_SILENT, WhatsNew.decide(null, 60, null, "2.49", true));
     }
 
     @Test public void upgradeFromStoredOlderVersion() {
-        assertEquals(WhatsNew.Action.SHOW, WhatsNew.decide(63, 64, true, true));
-        assertEquals(WhatsNew.Action.SHOW, WhatsNew.decide(60, 63, true, false)); // upgrade flag unused when pref exists
-        assertEquals(WhatsNew.Action.STORE_SILENT, WhatsNew.decide(63, 64, false, true));
+        assertEquals(WhatsNew.Action.SHOW, WhatsNew.decide(63, 64, "2.50", "2.51", true));
+        assertEquals(WhatsNew.Action.SHOW, WhatsNew.decide(60, 63, "2.49", "2.50", false)); // upgrade flag unused when pref exists
+        // Current name has no notes of its own, but a skipped version in between does.
+        assertEquals(WhatsNew.Action.SHOW, WhatsNew.decide(63, 70, "2.50", "2.53", true));
     }
 
     @Test public void downgradeStoresSilently() {
-        assertEquals(WhatsNew.Action.STORE_SILENT, WhatsNew.decide(64, 63, true, true));
+        assertEquals(WhatsNew.Action.STORE_SILENT, WhatsNew.decide(64, 63, "2.51", "2.50", true));
+    }
+
+    /**
+     * BuildConfig-independent guard: the newest entry in {@link WhatsNew#NOTES} must have
+     * notes. Not a CI check on {@code BuildConfig.VERSION_NAME}.
+     */
+    @Test public void highestListedVersionHasNotes() {
+        assertFalse("NOTES registry must not be empty", WhatsNew.NOTES.isEmpty());
+        String last = null;
+        for (String v : WhatsNew.NOTES.keySet()) last = v;
+        String[] notes = WhatsNew.NOTES.get(last);
+        assertNotNull("highest listed version " + last + " is missing from the map", notes);
+        assertTrue("highest listed version " + last + " must have notes", notes.length > 0);
+        assertArrayEquals(notes, WhatsNew.notesFor(last));
     }
 }
