@@ -17,8 +17,15 @@ public class WhatsNewTest {
         assertSame(WhatsNew.NOTES_2_50, WhatsNew.notesFor("2.50"));
     }
 
+    @Test public void notesFor251MatchApprovedText() {
+        String[] n = WhatsNew.notesFor("2.51");
+        assertArrayEquals(new String[]{"אחרי כל עדכון יוצג כאן מה חדש"}, n);
+        assertArrayEquals(n, WhatsNew.notesFor("v2.51"));
+        assertSame(WhatsNew.NOTES_2_51, n);
+    }
+
     @Test public void versionWithoutNotesShowsNothing() {
-        assertEquals(0, WhatsNew.notesFor("2.51").length);
+        assertEquals(0, WhatsNew.notesFor("2.52").length);
         assertEquals(0, WhatsNew.notesFor("2.49").length);
         assertEquals(0, WhatsNew.notesFor("").length);
         assertEquals(0, WhatsNew.notesFor(null).length);

@@ -37,6 +37,10 @@ final class WhatsNew {
         "וואטסאפ ושיחות עברו להגדרות «חיבורים»",
         "הנחיה קצרה בחלון היומנים"
     };
+    /** Release notes for v2.51. Keyed by {@link #notesFor(String)} as {@code "2.51"}. */
+    static final String[] NOTES_2_51 = {
+        "אחרי כל עדכון יוצג כאן מה חדש"
+    };
     private static final String[] NONE = new String[0];
 
     enum Action { SHOW, STORE_SILENT, SKIP }
@@ -53,6 +57,7 @@ final class WhatsNew {
     static String[] notesFor(String versionName) {
         String v = UpdateCheck.clean(versionName);
         if ("2.50".equals(v)) return NOTES_2_50;
+        if ("2.51".equals(v)) return NOTES_2_51;
         return NONE;
     }
 
