@@ -148,9 +148,10 @@ public final class Classifier {
         }
         if ((s = strip(t, MEETING_PREFIX)) != null) return new Result(Kind.MEETING, stripConnectorShin(s));
         if ((s = strip(t, TASK_PREFIX)) != null) {
-            // "תזכיר לי פגישה עם אורי" — meeting cue wins over the reminder prefix.
+            // "תזכיר לי פגישה עם אורי" — remainder that IS a meeting stays a meeting.
+            // A meeting word later as the subject of work ("משימה לתאם פגישה") stays a task.
             s = stripConnectorShin(s);
-            if (meetingCue(s)) return new Result(Kind.MEETING, s);
+            if (meetingAfterTaskPrefix(s)) return new Result(Kind.MEETING, s);
             return new Result(Kind.TASK, s);
         }
         if ((s = strip(t, NOTE_PREFIX)) != null) return new Result(Kind.NOTE, stripConnectorShin(s));
@@ -173,12 +174,16 @@ public final class Classifier {
         return new Result(Kind.NOTE, t, true);
     }
 
-    static boolean meetingCue(String t) {
+    /** After an explicit task prefix, only a remainder whose head is a meeting stays a meeting.
+     *  Mid-phrase GATHERING ("לתאם פגישה", "לפני הפגישה לקנות חלב") does not override the prefix.
+     *  "מחר פגישה עם אורי" / "יש פגישה מחר" still count, unless an action verb is also present. */
+    static boolean meetingAfterTaskPrefix(String t) {
         if (t == null || t.isEmpty()) return false;
         String first = t.split(" ")[0];
-        return CALENDAR.matcher(t).find() || STARTS_MEETING.matcher(t).find()
-            || INVITE_TO_MEETING.matcher(t).find() || EVENT_NAME.matcher(t).find()
-            || GATHERING.matcher(t).find() || MEETING_VERBS.contains(first) || eventAfterTime(t);
+        if (CALENDAR.matcher(t).find() || STARTS_MEETING.matcher(t).find()
+                || INVITE_TO_MEETING.matcher(t).find() || MEETING_VERBS.contains(first))
+            return true;
+        return eventAfterTime(t) && !hasAction(t);
     }
 
     /** Event/meeting word after leading when-words: "מחר יום הולדת לדני", "מחר יש חוג לנועה". */

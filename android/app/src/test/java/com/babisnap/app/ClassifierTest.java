@@ -116,6 +116,27 @@ public class ClassifierTest {
         {"זום עם אבי", MEETING, false},
         {"ישיבה עם הצוות", MEETING, false},
         {"פגישת עבודה במשרד", MEETING, false},
+        // task prefix + meeting word as the work subject, not a calendar event
+        {"משימה לתאם פגישה", TASK, false},
+        {"משימה לסיכום פגישה", TASK, false},
+        {"משימה להכין פרוטוקול פגישה", TASK, false},
+        {"משימה להכין סיכום פגישה עם דנה", TASK, false},
+        {"משימה לתאם פגישה מחר ב-10", TASK, true},
+        {"משימה חדשה לתאם פגישה", TASK, false},
+        {"למשימה לתאם פגישה", TASK, false},
+        {"לא לשכוח לתאם פגישה", TASK, false},
+        {"משימה לכתוב פרוטוקול ישיבה", TASK, false},
+        {"תזכיר לי משימה לפני הפגישה", TASK, false},
+        {"משימה לפני הפגישה לקנות חלב", TASK, false},
+        {"משימה אחרי הפגישה לשלוח סיכום", TASK, false},
+        // known: reminder of "the meeting" (no action verb) is a task after an explicit task prefix
+        {"תזכיר לי את הפגישה מחר", TASK, false},
+        // anchors: remainder that is itself a meeting, or an explicit calendar/note word
+        {"תזכיר לי מחר פגישה עם אורי", MEETING, false},
+        {"תזכיר לי שיש פגישה מחר", MEETING, false},
+        {"משימה פגישה עם דנה מחר ב-10", MEETING, true},
+        {"יומן משימה לתאם פגישה", MEETING, false},
+        {"הערה סיכום פגישה עם דנה", NOTE, false},
     };
 
     @Test public void hebrewExamples() {
@@ -147,6 +168,38 @@ public class ClassifierTest {
         assertEquals("פגישה עם אורי מחר בארבע", Classifier.classify("תזכיר לי פגישה עם אורי מחר בארבע", true).stripped);
         assertEquals("מחר בעשר רופא שיניים", Classifier.classify("יומן מחר בעשר רופא שיניים", true).stripped);
         assertEquals("ביומן של דני יש הרבה פגישות", Classifier.classify("הערה ביומן של דני יש הרבה פגישות", false).stripped);
+    }
+
+    @Test public void taskPrefixKeepsMeetingWordAsSubject() {
+        assertEquals(TASK, Classifier.classify("משימה לתאם פגישה", false).kind);
+        assertEquals("לתאם פגישה", Classifier.classify("משימה לתאם פגישה", false).stripped);
+        assertEquals("לסיכום פגישה", Classifier.classify("משימה לסיכום פגישה", false).stripped);
+        assertEquals("להכין פרוטוקול פגישה", Classifier.classify("משימה להכין פרוטוקול פגישה", false).stripped);
+        assertEquals("להכין סיכום פגישה עם דנה", Classifier.classify("משימה להכין סיכום פגישה עם דנה", false).stripped);
+        assertEquals("לתאם פגישה מחר ב-10", Classifier.classify("משימה לתאם פגישה מחר ב-10", true).stripped);
+        assertEquals("לתאם פגישה", Classifier.classify("משימה חדשה לתאם פגישה", false).stripped);
+        assertEquals("לתאם פגישה", Classifier.classify("למשימה לתאם פגישה", false).stripped);
+        assertEquals("לתאם פגישה", Classifier.classify("לא לשכוח לתאם פגישה", false).stripped);
+        assertEquals("לכתוב פרוטוקול ישיבה", Classifier.classify("משימה לכתוב פרוטוקול ישיבה", false).stripped);
+        assertEquals("משימה לפני הפגישה", Classifier.classify("תזכיר לי משימה לפני הפגישה", false).stripped);
+        assertEquals("לפני הפגישה לקנות חלב", Classifier.classify("משימה לפני הפגישה לקנות חלב", false).stripped);
+        assertEquals("אחרי הפגישה לשלוח סיכום", Classifier.classify("משימה אחרי הפגישה לשלוח סיכום", false).stripped);
+        // conscious change: previously MEETING because GATHERING matched "הפגישה"
+        assertEquals(TASK, Classifier.classify("תזכיר לי את הפגישה מחר", false).kind);
+        assertEquals("את הפגישה מחר", Classifier.classify("תזכיר לי את הפגישה מחר", false).stripped);
+        assertEquals(MEETING, Classifier.classify("תזכיר לי פגישה עם אורי מחר בארבע", true).kind);
+        assertEquals("פגישה עם אורי מחר בארבע", Classifier.classify("תזכיר לי פגישה עם אורי מחר בארבע", true).stripped);
+        assertEquals("מחר פגישה עם אורי", Classifier.classify("תזכיר לי מחר פגישה עם אורי", false).stripped);
+        assertEquals("יש פגישה מחר", Classifier.classify("תזכיר לי שיש פגישה מחר", false).stripped);
+        assertEquals("פגישה עם דנה מחר ב-10", Classifier.classify("משימה פגישה עם דנה מחר ב-10", true).stripped);
+        assertEquals(MEETING, Classifier.classify("יומן משימה לתאם פגישה", false).kind);
+        assertEquals("משימה לתאם פגישה", Classifier.classify("יומן משימה לתאם פגישה", false).stripped);
+        assertEquals(NOTE, Classifier.classify("הערה סיכום פגישה עם דנה", false).kind);
+        assertEquals("סיכום פגישה עם דנה", Classifier.classify("הערה סיכום פגישה עם דנה", false).stripped);
+        assertEquals(MEETING, Classifier.classify("פגישה עם דנה מחר ב-10", true).kind);
+        assertEquals(MEETING, Classifier.classify("תקבע פגישה מחר ב-9", true).kind);
+        assertEquals(MEETING, Classifier.classify("פגישה עם הצוות ביום שלישי", false).kind);
+        assertEquals(MEETING, Classifier.classify("תזמין את תמר לפגישה מחר בעשר", true).kind);
     }
 
     @Test public void babitkBody() {
