@@ -15,11 +15,14 @@ public class RecordLaunchTest {
         assertEquals(VoiceActivity.class.getName(), RecordLaunch.recordingClass());
         assertEquals("launch_records", RecordLaunch.OLD_PREF);
         assertEquals(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK, RecordLaunch.FLAGS);
+        assertTrue(RecordLaunch.HINT.contains("הקלטה מכפתור הצד"));
         assertTrue(RecordLaunch.HINT.contains("«BabiSnap הקלטה»"));
-        assertTrue(RecordLaunch.HINT.contains("האייקון «BabiSnap» פותח את ההגדרות"));
-        assertFalse(RecordLaunch.HINT.contains("פתיחת BabiSnap מתחילה הקלטה מיד"));
+        assertTrue(RecordLaunch.HINT.contains("לחיצה כפולה"));
+        assertTrue(RecordLaunch.HINT.contains("לחיצה ארוכה"));
         assertTrue(RecordLaunch.HINT.contains("עוזר דיגיטלי"));
-        assertTrue(RecordLaunch.HINT.contains("אין הקלטה נוספת"));
+        assertTrue(RecordLaunch.HINT.contains("דרושה הרשאת מיקרופון"));
+        assertFalse(RecordLaunch.HINT.contains("פתיחת BabiSnap מתחילה הקלטה מיד"));
+        assertFalse(RecordLaunch.HINT.contains("האייקון «BabiSnap» פותח את ההגדרות"));
     }
 
     @Test public void sideKeyLaunchIntentIsTheRecorderAndSettingsStaysSecond() throws Exception {

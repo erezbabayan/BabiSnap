@@ -121,6 +121,40 @@ public class MainActivity extends Activity {
                 plain(err == null || "אין".equals(err) ? "שמירת פגישות ליומן" : err),
                 link("נסה שוב", false, v -> { CalQueue.kickAll(this); Toast.makeText(this, "שולח שוב ליומן…", Toast.LENGTH_SHORT).show(); render(); }));
         }
+        boolean waOn = Core.whatsAppEnabled(this);
+        Switch wa = new Switch(this);
+        wa.setChecked(waOn);
+        wa.setContentDescription("שליחה לוואטסאפ");
+        wa.setOnCheckedChangeListener((s, on) -> {
+            Core.prefs(this).edit().putBoolean(WhatsAppLogic.PREF_ENABLED, on).apply();
+            render();
+        });
+        markRow(conn, DestIcon.Dest.WHATSAPP, "וואטסאפ", "שליחה לוואטסאפ", plain("פועל כברירת מחדל, אפשר לכבות. השם נלקח מאנשי הקשר"), wa);
+        if (waOn) {
+            WhatsAppLogic.Mode mode = Core.whatsAppMode(this);
+            row(conn, "📤", false, "מה נשלח לוואטסאפ", plain(WhatsAppLogic.modeHint(mode)),
+                link(WhatsAppLogic.modeLabel(mode) + " ▾", false, v -> pickWhatsAppMode()));
+        }
+        boolean callGranted = checkSelfPermission(Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED;
+        boolean callPref = CallDial.directPref(Core.prefs(this));
+        Switch callSw = new Switch(this);
+        callSw.setChecked(CallDial.effective(callPref, callGranted));
+        callSw.setContentDescription(CallDial.TOGGLE_TITLE);
+        callSw.setMinHeight(dp(48));
+        callSw.setMinimumHeight(dp(48));
+        callSw.setOnCheckedChangeListener(this::onCallToggle);
+        markRow(conn, DestIcon.Dest.CALL, CallDial.TOGGLE_TITLE, CallDial.TOGGLE_TITLE,
+            plain(CallDial.TOGGLE_HINT), callSw);
+        TextView defNote = new TextView(this);
+        String defLabel = "ברירת מחדל:";
+        String defBody = " הפגישות נכתבות ליומן הראשי, והשליחה לוואטסאפ והשיחות פועלות אוטומטית. אפשר לשנות בכל שורה.";
+        SpannableString defText = new SpannableString(defLabel + defBody);
+        defText.setSpan(new StyleSpan(Typeface.BOLD), 0, defLabel.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        defNote.setText(defText);
+        defNote.setTextSize(12.5f); defNote.setTextColor(MUTED);
+        defNote.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
+        defNote.setPadding(dp(14), dp(4), dp(14), dp(12));
+        conn.addView(defNote);
         if (SnapClient.configured() && SnapRegistry.validEmail(email)) {
             TextView notice = new TextView(this);
             notice.setText(R.string.snap_registry_notice);
@@ -149,33 +183,12 @@ public class MainActivity extends Activity {
         inv.setContentDescription("שליחת הזמנות");
         inv.setOnCheckedChangeListener((s, on) -> Core.prefs(this).edit().putBoolean("send_invites", on).apply());
         row(prefs, "✉️", false, "שליחת הזמנות", plain("כשמזכירים איש קשר בפגישה"), inv);
-        boolean waOn = Core.whatsAppEnabled(this);
-        Switch wa = new Switch(this);
-        wa.setChecked(waOn);
-        wa.setContentDescription("שליחה לוואטסאפ");
-        wa.setOnCheckedChangeListener((s, on) -> {
-            Core.prefs(this).edit().putBoolean(WhatsAppLogic.PREF_ENABLED, on).apply();
-            render();
-        });
-        markRow(prefs, DestIcon.Dest.WHATSAPP, "וואטסאפ", "שליחה לוואטסאפ", plain("פועל כברירת מחדל, אפשר לכבות. השם נלקח מאנשי הקשר"), wa);
-        if (waOn) {
-            WhatsAppLogic.Mode mode = Core.whatsAppMode(this);
-            row(prefs, "📤", false, "מה נשלח לוואטסאפ", plain(WhatsAppLogic.modeHint(mode)),
-                link(WhatsAppLogic.modeLabel(mode) + " ▾", false, v -> pickWhatsAppMode()));
-        }
-        boolean callGranted = checkSelfPermission(Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED;
-        boolean callPref = CallDial.directPref(Core.prefs(this));
-        Switch callSw = new Switch(this);
-        callSw.setChecked(CallDial.effective(callPref, callGranted));
-        callSw.setContentDescription(CallDial.TOGGLE_TITLE);
-        callSw.setMinHeight(dp(48));
-        callSw.setMinimumHeight(dp(48));
-        callSw.setOnCheckedChangeListener(this::onCallToggle);
-        markRow(prefs, DestIcon.Dest.CALL, CallDial.TOGGLE_TITLE, CallDial.TOGGLE_TITLE,
-            plain(CallDial.TOGGLE_HINT), callSw);
         row(prefs, "➕", true, "כפתור במסך הבית", null, link("הוסף", false, v -> addWidget()));
         TextView side = new TextView(this);
-        side.setText(RecordLaunch.HINT);
+        SpannableString sideText = new SpannableString(RecordLaunch.HINT);
+        int sideNl = RecordLaunch.HINT.indexOf('\n');
+        if (sideNl > 0) sideText.setSpan(new StyleSpan(Typeface.BOLD), 0, sideNl, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        side.setText(sideText);
         side.setTextSize(12.5f); side.setTextColor(MUTED);
         side.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
         side.setPadding(dp(14), 0, dp(14), dp(12));
