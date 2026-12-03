@@ -35,7 +35,7 @@ import org.json.JSONObject;
 /** 2.4 Settings (הגדרות), Hebrew RTL: connections, permissions, preferences, privacy, delete-all.
  *  A green ✓ is shown only when something is really connected / granted; otherwise one action button. */
 public class MainActivity extends Activity {
-    static final int REQ_AUTH = 10, REQ_MIC = 11, REQ_CONTACTS = 12, REQ_CALENDAR = 13, REQ_NOTIF = 14, REQ_CALL = 15;
+    static final int REQ_AUTH = 10, REQ_MIC = 11, REQ_CONTACTS = 12, REQ_CALENDAR = 13, REQ_NOTIF = 14, REQ_CALL = 15, REQ_AUTH_LIST = 16;
     private static final int PURPLE = 0xFF2A1B7A, PURPLE_DARK = 0xFF1E1458, BG = 0xFFF6F5FA, GREEN = 0xFF1A8A4A,
         MUTED = 0xFF7A7888, SECTION = 0xFF6A5FA8, RED = 0xFFB3261E, DIVIDER = 0xFFEEECF5, ICON_BG = 0xFFEFEDF8, ICON_BG_Y = 0xFFFFF1C4;
     private boolean ignoreCallToggle;
@@ -102,6 +102,7 @@ public class MainActivity extends Activity {
         String email = Core.prefs(this).getString("email", null);
         if (email != null) markRow(conn, DestIcon.Dest.CALENDAR, "יומן Google", "Google יומן", ok("מחובר ✓", " · \u2066" + email + "\u2069"), link("התנתק", false, v -> signOut()));
         else markRow(conn, DestIcon.Dest.CALENDAR, "יומן Google", "Google יומן", plain("לשמירת פגישות"), pill("התחבר", v -> signIn()));
+        if (email != null && GCalLogic.FEATURE_AVAILABLE) renderGoogleCalendars(conn);
         renderDeviceCalendar(conn);
         boolean btk = BabiTk.hasToken(this);
         if (btk) markRow(conn, DestIcon.Dest.TASK, "BabiTk", "BabiTk · מחברת", ok("מחובר ✓", " · משימות והערות"), link("נתק", false, v -> { BabiTk.disconnect(this);
@@ -297,11 +298,139 @@ public class MainActivity extends Activity {
         render();
     }
 
+    /** One row under «Google יומן»: «יומנים · ראשי +N ▾». Untouched = «ראשי», exactly the old behaviour. */
+    private void renderGoogleCalendars(LinearLayout conn) {
+        String txt = GCalLogic.PRIMARY_LABEL;
+        if (GCalStore.active(this)) txt = GCalLogic.rowSummary(GCalStore.enabled(this), GCalStore.defaultCal(this));
+        markRow(conn, DestIcon.Dest.CALENDAR, "יומנים", "יומנים", null, link(txt + " ▾", false, v -> openCalendars()));
+    }
+
+    /**
+     * Opens the list of writable Google calendars. Re-consent for the read-only calendar-list scope happens HERE, on tap,
+     * never at app start or while recording. Any failure leaves everything as it was (meetings keep going to the primary calendar).
+     */
+    private void openCalendars() {
+        com.google.android.gms.auth.api.identity.Identity.getAuthorizationClient(this).authorize(Core.authRequestWithList())
+            .addOnSuccessListener(res -> {
+                if (res.hasResolution()) {
+                    try { startIntentSenderForResult(res.getPendingIntent().getIntentSender(), REQ_AUTH_LIST, null, 0, 0, 0, null); }
+                    catch (Exception e) { calendarsUnavailable(); }
+                } else loadCalendars(res.getAccessToken());
+            })
+            .addOnFailureListener(e -> calendarsUnavailable());
+    }
+
+    private void loadCalendars(String token) {
+        new Thread(() -> {
+            java.util.List<GCalLogic.Cal> list = Core.fetchCalendars(token);
+            runOnUiThread(() -> {
+                if (isFinishing()) return;
+                if (list == null || list.isEmpty()) { calendarsUnavailable(); return; }
+                GCalStore.saveList(this, list);
+                showCalendarsDialog(list);
+            });
+        }, "gcal-list").start();
+    }
+
+    private void calendarsUnavailable() {
+        Toast.makeText(this, "לא ניתן לטעון את רשימת היומנים. הפגישות ממשיכות ליומן הראשי.", Toast.LENGTH_LONG).show();
+    }
+
+    /** Checkbox = «זמין להקלטות», round button = default calendar, long-press a name = short name for speech. Changes save at once. */
+    private void showCalendarsDialog(java.util.List<GCalLogic.Cal> fresh) {
+        final java.util.Map<String, String> aliases = GCalLogic.parseAliases(Core.prefs(this).getString(GCalStore.P_ALIAS, null));
+        final java.util.Set<String> checked = new java.util.HashSet<>();
+        final String[] def = {GCalLogic.PRIMARY};
+        if (Core.prefs(this).getBoolean(GCalStore.P_ON, false)) { checked.addAll(GCalStore.checked(this)); def[0] = GCalStore.defaultId(this); }
+        boolean defKnown = false;
+        for (GCalLogic.Cal c : fresh) if (c.id.equals(def[0])) defKnown = true;
+        if (!defKnown) def[0] = GCalLogic.PRIMARY;
+        checked.add(def[0]);
+        if (checked.size() == 1) checked.add(GCalLogic.PRIMARY);
+
+        final LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL); box.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        box.setPadding(dp(20), dp(8), dp(20), 0);
+        ScrollView sv = new ScrollView(this); sv.addView(box);
+        final Runnable[] redraw = new Runnable[1];
+        redraw[0] = () -> {
+            box.removeAllViews();
+            TextView hint = new TextView(this);
+            hint.setText("סמנו יומנים שזמינים להקלטות. העיגול = ברירת מחדל. לחיצה ארוכה על שם = שם קצר לדיבור.");
+            hint.setTextSize(12.5f); hint.setTextColor(MUTED); hint.setPadding(0, 0, 0, dp(6));
+            box.addView(hint);
+            for (final GCalLogic.Cal base : GCalLogic.withAliases(fresh, aliases)) {
+                LinearLayout row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL); row.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+                row.setGravity(Gravity.CENTER_VERTICAL); row.setMinimumHeight(dp(48));
+                CheckBox cb = new CheckBox(this);
+                cb.setText(base.primary ? base.label() + " (\u2066" + base.name + "\u2069)" : base.label());
+                cb.setTextSize(15.5f); cb.setChecked(checked.contains(base.id)); cb.setMinHeight(dp(48));
+                cb.setOnCheckedChangeListener((b, on) -> {
+                    if (on) checked.add(base.id);
+                    else {
+                        if (base.id.equals(def[0])) { b.setChecked(true); return; } // the default stays available
+                        checked.remove(base.id);
+                    }
+                    GCalStore.saveChoice(this, checked, def[0], aliases);
+                });
+                cb.setOnLongClickListener(v -> { editAlias(base, aliases, checked, def, redraw[0]); return true; });
+                row.addView(cb, new LinearLayout.LayoutParams(0, -2, 1f));
+                RadioButton rb = new RadioButton(this);
+                rb.setChecked(base.id.equals(def[0]));
+                rb.setContentDescription("ברירת מחדל: " + base.label());
+                rb.setMinWidth(dp(48)); rb.setMinHeight(dp(48));
+                rb.setOnClickListener(v -> {
+                    def[0] = base.id; checked.add(base.id);
+                    GCalStore.saveChoice(this, checked, def[0], aliases);
+                    redraw[0].run();
+                });
+                row.addView(rb, new LinearLayout.LayoutParams(-2, -2));
+                box.addView(row);
+            }
+        };
+        redraw[0].run();
+        rtl(new AlertDialog.Builder(this).setTitle("יומנים")
+            .setView(sv)
+            .setPositiveButton("סגור", null)
+            .setNeutralButton("חזרה ליומן הראשי", (d, w) -> {
+                GCalStore.resetToPrimary(this);
+                Toast.makeText(this, "חזרנו ליומן הראשי. הפגישות נכתבות ליומן הראשי בלבד.", Toast.LENGTH_LONG).show();
+                render();
+            })
+            .setOnDismissListener(d -> render())
+            .show());
+    }
+
+    private void editAlias(GCalLogic.Cal cal, java.util.Map<String, String> aliases, java.util.Set<String> checked, String[] def, Runnable redraw) {
+        final EditText et = new EditText(this);
+        et.setLayoutDirection(View.LAYOUT_DIRECTION_RTL); et.setSingleLine(true);
+        et.setText(aliases.containsKey(cal.id) ? aliases.get(cal.id) : "");
+        et.setHint(cal.primary ? GCalLogic.PRIMARY_LABEL : cal.name);
+        rtl(new AlertDialog.Builder(this).setTitle("שם קצר לדיבור")
+            .setMessage("«ביומן " + (cal.alias.isEmpty() ? cal.label() : cal.alias) + "». ריק = השם של Google.")
+            .setView(et)
+            .setPositiveButton("שמור", (d, w) -> {
+                String v = et.getText().toString().trim();
+                if (v.isEmpty()) aliases.remove(cal.id); else aliases.put(cal.id, v);
+                GCalStore.saveChoice(this, checked, def[0], aliases);
+                redraw.run();
+            }).setNegativeButton("ביטול", null).show());
+    }
+
     private void signIn() {
         Core.requestAuth(this, REQ_AUTH, this::gotToken, e -> Toast.makeText(this, "שגיאת התחברות: " + e, Toast.LENGTH_LONG).show());
     }
 
     @Override protected void onActivityResult(int req, int res, Intent data) {
+        if (req == REQ_AUTH_LIST) {
+            if (res != RESULT_OK) {
+                Toast.makeText(this, "לא אושרה גישה לרשימת היומנים. הפגישות ממשיכות ליומן הראשי.", Toast.LENGTH_LONG).show();
+                return;
+            }
+            try { loadCalendars(Core.tokenFromResult(this, data)); } catch (Exception e) { calendarsUnavailable(); }
+            return;
+        }
         if (req != REQ_AUTH) return;
         if (res != RESULT_OK) { Toast.makeText(this, "ההתחברות בוטלה", Toast.LENGTH_SHORT).show(); return; }
         try { gotToken(Core.tokenFromResult(this, data)); } catch (Exception e) { Toast.makeText(this, "שגיאה: " + e, Toast.LENGTH_LONG).show(); }
@@ -333,6 +462,7 @@ public class MainActivity extends Activity {
     private void signOut() {
         reportGoogleDisconnect(BabiTk.hasToken(this));
         Core.prefs(this).edit().remove("email").remove("tok").apply();
+        GCalStore.resetToPrimary(this); // another account has other calendars
         revokeGoogle();
         render();
         Toast.makeText(this, "התנתקת מ-Google – הגישה ליומן מבוטלת", Toast.LENGTH_SHORT).show();
