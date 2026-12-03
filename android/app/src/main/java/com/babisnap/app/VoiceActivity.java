@@ -50,6 +50,8 @@ public class VoiceActivity extends Activity {
     private WhatsAppRecipients.Command waCommand;
     private final List<WhatsAppRecipients.Contact> waContacts = new ArrayList<>();
     private Runnable waAfterContacts;
+    /** Drops a contact load or a recipient lookup that finishes after a cancel, a restart or a newer lookup. */
+    private final ResolveGate waGate = new ResolveGate();
     private Uri waUri;
     private android.animation.ObjectAnimator waAnim;
     private boolean callPending, callConfirming, callAskingContacts, callDialed;
@@ -114,6 +116,7 @@ public class VoiceActivity extends Activity {
         chooserOpen = false; chooserFor = null; ui.removeCallbacks(chooserExpire);
         ui.removeCallbacks(commit); ui.removeCallbacks(closeCard); ui.removeCallbacks(pickerTimeout); ui.removeCallbacks(waExpire); ui.removeCallbacks(callExpire);
         ended = true; tick.removeCallbacks(ticker); stopRec();
+        waGate.cancel();
         if (waHandedOff) { waAudio = null; waUri = null; } else discardWa();
         waPending = false; waHandedOff = false; waLeft = false; waConfirming = false; waGroup = false; waAskingContacts = false;
         waCommit = null;
@@ -283,6 +286,7 @@ public class VoiceActivity extends Activity {
     }
     @Override protected void onDestroy() {
         ended = true; tick.removeCallbacks(ticker); ui.removeCallbacks(waExpire); ui.removeCallbacks(callExpire); stopRec();
+        waGate.cancel();
         if (!waHandedOff) discardWa();
         keepScreenOn(false);
         super.onDestroy();
@@ -754,6 +758,7 @@ public class VoiceActivity extends Activity {
     private void done(String msg) {
         chooserOpen = false; ui.removeCallbacks(chooserExpire);
         keepScreenOn(false);
+        waGate.cancel();
         cardClosed = true; stopVoiceTake(); ui.removeCallbacks(closeCard); ui.removeCallbacks(commit); ui.removeCallbacks(pickerTimeout); ui.removeCallbacks(waExpire); ui.removeCallbacks(callExpire);
         if (waAnim != null) waAnim.cancel();
         stopCallFx();
@@ -790,6 +795,7 @@ public class VoiceActivity extends Activity {
 
     private void cancelWhatsApp(String toast) {
         if (waHandedOff) return;
+        waGate.cancel();
         waPending = false;
         stopVoiceTake();
         ui.removeCallbacks(waExpire);
@@ -800,6 +806,7 @@ public class VoiceActivity extends Activity {
 
     private void showWhatsApp(Classifier.Result c) {
         stopWaCapture();
+        waGate.begin();
         waText = c.stripped == null ? "" : c.stripped.trim();
         waPending = true; waHandedOff = false; waLeft = false; waConfirming = false; waGroup = false; waPerson = null; waCommit = null;
         pendingBody = null; pendingMeeting = false; committed = false;
@@ -809,22 +816,53 @@ public class VoiceActivity extends Activity {
             showWaGroup(waCommand.name, waCommand.body);
             return;
         }
+        if (status != null) status.setText("מחפש איש קשר…");
         waAfterContacts = () -> {
             if (isFinishing() || cardClosed) return;
-            // A name said without ל («וואטסאפ תמרי מה שלומך») is still tried against the contacts.
-            WhatsAppRecipients.Resolution resolved = WhatsAppRecipients.resolveHeard(heard, spoken, waContacts);
-            if (resolved.command.target != WhatsAppRecipients.Target.PERSON || resolved.command.name.isEmpty()) {
-                showWaChooser(WhatsAppRecipients.search(waContacts, ""), true);
-                return;
-            }
-            waCommand = resolved.command;
-            waBody = WhatsAppRecipients.shownText(waCommand);
-            WhatsAppRecipients.Matches hits = resolved.matches;
-            if (hits.one()) showWaDirect(hits.hits.get(0), waBody);
-            else if (hits.code == WhatsAppRecipients.MatchCode.MANY) showWaChooser(hits.hits, false);
-            else showWaChooser(WhatsAppRecipients.search(waContacts, ""), true);
+            resolveWaOffUi();
         };
         ensureWaContacts();
+    }
+
+    /**
+     * Matching the spoken name against a large contact book can take seconds, so it runs on its own thread.
+     * Only the result comes back to the UI thread, and only while this lookup is still the current one:
+     * a cancel, a restart, a newer lookup or a closing screen makes the result stale and it is dropped.
+     */
+    private void resolveWaOffUi() {
+        final int ticket = waGate.begin();
+        final List<String> heardNow = new ArrayList<>(heard);
+        final String spokenNow = spoken;
+        final List<WhatsAppRecipients.Contact> book = new ArrayList<>(waContacts);
+        if (status != null) status.setText("מחפש איש קשר…");
+        new Thread(() -> {
+            WhatsAppRecipients.Resolution found;
+            try { found = WhatsAppRecipients.resolveHeard(heardNow, spokenNow, book); }
+            catch (RuntimeException e) { found = null; }
+            final WhatsAppRecipients.Resolution result = found;
+            runOnUiThread(() -> {
+                if (!waLookupLive(ticket)) return;
+                applyWaResolution(result);
+            });
+        }, "babisnap-wa-resolve").start();
+    }
+
+    private boolean waLookupLive(int ticket) {
+        return waGate.valid(ticket) && !isFinishing() && !isDestroyed() && !cardClosed && waPending && !waHandedOff;
+    }
+
+    /** UI thread. A name said without ל («וואטסאפ תמרי מה שלומך») was already tried against the contacts. */
+    private void applyWaResolution(WhatsAppRecipients.Resolution resolved) {
+        if (resolved == null || resolved.command.target != WhatsAppRecipients.Target.PERSON || resolved.command.name.isEmpty()) {
+            showWaChooser(WhatsAppRecipients.search(waContacts, ""), true);
+            return;
+        }
+        waCommand = resolved.command;
+        waBody = WhatsAppRecipients.shownText(waCommand);
+        WhatsAppRecipients.Matches hits = resolved.matches;
+        if (hits.one()) showWaDirect(hits.hits.get(0), waBody);
+        else if (hits.code == WhatsAppRecipients.MatchCode.MANY) showWaChooser(hits.hits, false);
+        else showWaChooser(WhatsAppRecipients.search(waContacts, ""), true);
     }
 
     /** READ_CONTACTS is already in the manifest for invites. Ask only when it is still missing. */
@@ -865,13 +903,14 @@ public class VoiceActivity extends Activity {
 
     private void loadWaContacts() {
         final Context app = getApplicationContext();
+        final int ticket = waGate.current();
         new Thread(() -> {
             List<WhatsAppRecipients.Contact> list;
             try { list = WhatsAppContacts.load(app); }
             catch (Exception e) { list = new ArrayList<>(); }
             final List<WhatsAppRecipients.Contact> ready = list;
             runOnUiThread(() -> {
-                if (isFinishing() || cardClosed) return;
+                if (isFinishing() || cardClosed || !waGate.valid(ticket)) return;
                 waContacts.clear();
                 waContacts.addAll(ready);
                 if (waAfterContacts != null) waAfterContacts.run();
