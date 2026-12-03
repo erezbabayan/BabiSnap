@@ -68,6 +68,11 @@ final class WhatsNew {
         "חיפוש איש קשר בוואטסאפ מהיר יותר ולא תוקע את המסך. אם יש שני אנשי קשר באותו שם, תיפתח רשימה לבחירה."
     };
 
+    /** Release notes for v2.54. Keyed in {@link #NOTES} as {@code "2.54"}. */
+    static final String[] NOTES_2_54 = {
+        "משימה שמזכירה את המילה פגישה, כמו «משימה לתאם פגישה», נשמרת עכשיו כמשימה ולא נכנסת ליומן."
+    };
+
     /**
      * Ordered registry of versions that have notes, oldest first. This is the single place
      * to edit when a new release should appear in the dialog: add {@code NOTES_X_Y} above
@@ -81,6 +86,7 @@ final class WhatsNew {
         m.put("2.51", NOTES_2_51);
         m.put("2.52", NOTES_2_52);
         m.put("2.53", NOTES_2_53);
+        m.put("2.54", NOTES_2_54);
         NOTES = Collections.unmodifiableMap(m);
     }
 
