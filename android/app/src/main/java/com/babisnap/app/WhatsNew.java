@@ -63,6 +63,11 @@ final class WhatsNew {
         "חלון מה חדש מציג עכשיו גם חידושים שפספסת בגרסאות שדילגת עליהן"
     };
 
+    /** Release notes for v2.53. Keyed in {@link #NOTES} as {@code "2.53"}. */
+    static final String[] NOTES_2_53 = {
+        "חיפוש איש קשר בוואטסאפ מהיר יותר ולא תוקע את המסך. אם יש שני אנשי קשר באותו שם, תיפתח רשימה לבחירה."
+    };
+
     /**
      * Ordered registry of versions that have notes, oldest first. This is the single place
      * to edit when a new release should appear in the dialog: add {@code NOTES_X_Y} above
@@ -75,6 +80,7 @@ final class WhatsNew {
         m.put("2.50", NOTES_2_50);
         m.put("2.51", NOTES_2_51);
         m.put("2.52", NOTES_2_52);
+        m.put("2.53", NOTES_2_53);
         NOTES = Collections.unmodifiableMap(m);
     }
 
