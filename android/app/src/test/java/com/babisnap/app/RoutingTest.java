@@ -91,6 +91,31 @@ public class RoutingTest {
         expect(p, "שיחת וידאו עם אבי מחר", MEETING, "שיחת וידאו עם אבי");
     }
 
+    @Test public void taskPrefixWithMeetingWordStaysTask() throws Exception {
+        HebrewParser p = parser();
+        expect(p, "משימה לתאם פגישה", TASK, "לתאם פגישה");
+        expect(p, "משימה לסיכום פגישה", TASK, "לסיכום פגישה");
+        expect(p, "משימה להכין פרוטוקול פגישה", TASK, "להכין פרוטוקול פגישה");
+        expect(p, "משימה להכין סיכום פגישה עם דנה", TASK, "להכין סיכום פגישה עם דנה");
+        expect(p, "משימה לתאם פגישה מחר ב-10", TASK, "לתאם פגישה");
+        expect(p, "משימה חדשה לתאם פגישה", TASK, "לתאם פגישה");
+        expect(p, "למשימה לתאם פגישה", TASK, "לתאם פגישה");
+        expect(p, "לא לשכוח לתאם פגישה", TASK, "לתאם פגישה");
+        expect(p, "משימה לכתוב פרוטוקול ישיבה", TASK, "לכתוב פרוטוקול ישיבה");
+        expect(p, "תזכיר לי משימה לפני הפגישה", TASK, "משימה לפני הפגישה");
+        expect(p, "משימה לפני הפגישה לקנות חלב", TASK, "לפני הפגישה לקנות חלב");
+        expect(p, "משימה אחרי הפגישה לשלוח סיכום", TASK, "אחרי הפגישה לשלוח סיכום");
+        expect(p, "תזכיר לי את הפגישה מחר", TASK, "את הפגישה");
+        expect(p, "תזכיר לי פגישה עם אורי מחר בארבע", MEETING, "פגישה עם אורי");
+        expect(p, "תזכיר לי מחר פגישה עם אורי", MEETING, "פגישה עם אורי");
+        expect(p, "תזכיר לי שיש פגישה מחר", MEETING, "פגישה");
+        expect(p, "משימה פגישה עם דנה מחר ב-10", MEETING, "פגישה עם דנה");
+        expect(p, "יומן משימה לתאם פגישה", MEETING, "משימה לתאם פגישה");
+        expect(p, "הערה סיכום פגישה עם דנה", NOTE, "סיכום פגישה עם דנה");
+        expect(p, "פגישה עם דנה מחר ב-10", MEETING, "פגישה עם דנה");
+        expect(p, "תקבע פגישה מחר ב-9", MEETING, "פגישה");
+    }
+
     @Test public void immediateCallIsNotAQueueItem() throws Exception {
         HebrewParser p = parser();
         for (String s : new String[]{"תתקשר לתמרי", "תתקשרי לדני", "להתקשר לאמא עכשיו"}) {
