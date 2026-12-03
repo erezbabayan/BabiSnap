@@ -58,6 +58,11 @@ final class WhatsNew {
         "אחרי כל עדכון יוצג כאן מה חדש"
     };
 
+    /** Release notes for v2.52. Keyed in {@link #NOTES} as {@code "2.52"}. */
+    static final String[] NOTES_2_52 = {
+        "חלון מה חדש מציג עכשיו גם חידושים שפספסת בגרסאות שדילגת עליהן"
+    };
+
     /**
      * Ordered registry of versions that have notes, oldest first. This is the single place
      * to edit when a new release should appear in the dialog: add {@code NOTES_X_Y} above
@@ -69,6 +74,7 @@ final class WhatsNew {
         LinkedHashMap<String, String[]> m = new LinkedHashMap<>();
         m.put("2.50", NOTES_2_50);
         m.put("2.51", NOTES_2_51);
+        m.put("2.52", NOTES_2_52);
         NOTES = Collections.unmodifiableMap(m);
     }
 

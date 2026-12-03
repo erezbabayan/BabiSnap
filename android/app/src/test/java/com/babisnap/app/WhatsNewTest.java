@@ -56,8 +56,18 @@ public class WhatsNewTest {
         assertSame(WhatsNew.NOTES_2_51, n);
     }
 
+    @Test public void notesFor252MatchApprovedText() {
+        String[] n = WhatsNew.notesFor("2.52");
+        assertArrayEquals(new String[]{"חלון מה חדש מציג עכשיו גם חידושים שפספסת בגרסאות שדילגת עליהן"}, n);
+        assertArrayEquals(n, WhatsNew.notesFor("v2.52"));
+        assertSame(WhatsNew.NOTES_2_52, n);
+        // Real registry: 2.52 is the newest entry and comes first when skipping from 2.51.
+        assertEquals(List.of("2.52"), versions(WhatsNew.sections("2.51", "2.52", true)));
+        assertEquals(List.of("2.52", "2.51", "2.50"), versions(WhatsNew.sections(null, "2.52", true)));
+    }
+
     @Test public void versionWithoutNotesShowsNothing() {
-        assertEquals(0, WhatsNew.notesFor("2.52").length);
+        assertEquals(0, WhatsNew.notesFor("2.53").length);
         assertEquals(0, WhatsNew.notesFor("2.49").length);
         assertEquals(0, WhatsNew.notesFor("").length);
         assertEquals(0, WhatsNew.notesFor(null).length);
@@ -160,7 +170,7 @@ public class WhatsNewTest {
         assertEquals(WhatsNew.Action.SHOW, WhatsNew.decide(63, 64, "2.50", "2.51", true));
         assertEquals(WhatsNew.Action.SHOW, WhatsNew.decide(60, 63, "2.49", "2.50", false)); // upgrade flag unused when pref exists
         // Current name has no notes of its own, but a skipped version in between does.
-        assertEquals(WhatsNew.Action.SHOW, WhatsNew.decide(63, 70, "2.50", "2.52", true));
+        assertEquals(WhatsNew.Action.SHOW, WhatsNew.decide(63, 70, "2.50", "2.53", true));
     }
 
     @Test public void downgradeStoresSilently() {
