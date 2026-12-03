@@ -615,6 +615,81 @@ public class WhatsAppRecipientsTest {
         assertEquals("דני כהן", dani.hits.get(0).displayName);
     }
 
+    private static final String LONG_SAID =
+        "וואטסאפ לנתי אתגר על מתזכר אותך לשלוח למיכאל מהנדס התאגיד התייחסות לנושאים עליהם דיברנו";
+    private static final String LONG_BODY =
+        "על מתזכר אותך לשלוח למיכאל מהנדס התאגיד התייחסות לנושאים עליהם דיברנו";
+
+    @Test public void longMessageWithSeveralLamedWordsKeepsTheFirstRecipient() {
+        WhatsAppRecipients.Contact nati = full("נתי אתגר", "נתי", "אתגר", "0501111111");
+        WhatsAppRecipients.Contact michael = full("מיכאל מהנדס התאגיד", "מיכאל", "מהנדס התאגיד", "0522222222");
+        WhatsAppRecipients.Contact dani = full("דני כהן", "דני", "כהן", "0503333333");
+
+        WhatsAppRecipients.Resolution one = WhatsAppRecipients.resolve(LONG_SAID, Arrays.asList(dani, michael, nati));
+        assertEquals("נתי אתגר", one.command.name);
+        assertEquals(LONG_BODY, one.command.body);
+        assertTrue(one.matches.one());
+        assertEquals("נתי אתגר", one.matches.hits.get(0).displayName);
+
+        // Two contacts saved under the same name: still the first recipient (a picker between the two),
+        // never the unique «מיכאל» that only appears inside the message.
+        WhatsAppRecipients.Contact nati2 = full("נתי אתגר", "נתי", "אתגר", "0504444444");
+        WhatsAppRecipients.Resolution twice = WhatsAppRecipients.resolve(LONG_SAID, Arrays.asList(michael, nati, dani, nati2));
+        assertEquals("נתי אתגר", twice.command.name);
+        assertEquals(LONG_BODY, twice.command.body);
+        assertEquals(WhatsAppRecipients.MatchCode.MANY, twice.matches.code);
+        assertEquals(2, twice.matches.hits.size());
+        for (WhatsAppRecipients.Contact c : twice.matches.hits) assertEquals("נתי אתגר", c.displayName);
+
+        // With the recognizer hypotheses too.
+        WhatsAppRecipients.Resolution heard = WhatsAppRecipients.resolveHeard(
+            Arrays.asList(LONG_SAID), LONG_SAID, Arrays.asList(michael, nati, nati2));
+        assertEquals("נתי אתגר", heard.command.name);
+    }
+
+    @Test public void laterLamedWordIsUsedOnlyWhenTheFirstOneIsNotSaved() {
+        WhatsAppRecipients.Contact michael = full("מיכאל מהנדס התאגיד", "מיכאל", "מהנדס התאגיד", "0522222222");
+        WhatsAppRecipients.Contact dani = full("דני כהן", "דני", "כהן", "0503333333");
+        WhatsAppRecipients.Resolution r = WhatsAppRecipients.resolve(LONG_SAID, Arrays.asList(dani, michael));
+        assertTrue(r.command.name.startsWith("מיכאל"));
+        assertTrue(r.matches.one());
+        assertEquals("מיכאל מהנדס התאגיד", r.matches.hits.get(0).displayName);
+    }
+
+    @Test public void closestExactRecipientWinsAmongSeveral() {
+        List<WhatsAppRecipients.Contact> book = Arrays.asList(
+            full("דני כהן", "דני", "כהן", "0501111111"),
+            full("מיה לוי", "מיה", "לוי", "0502222222"),
+            full("ליאת", "ליאת", "", "0503333333"));
+        WhatsAppRecipients.Resolution a = WhatsAppRecipients.resolve("וואטסאפ לדני כהן ותגיד למיה לוי שאני בדרך", book);
+        assertEquals("דני כהן", a.matches.hits.get(0).displayName);
+        assertTrue(a.matches.one());
+        WhatsAppRecipients.Resolution b = WhatsAppRecipients.resolve("וואטסאפ למיה לוי ותגיד לדני כהן שאני בדרך", book);
+        assertEquals("מיה לוי", b.matches.hits.get(0).displayName);
+        // The name said before the channel word.
+        WhatsAppRecipients.Resolution c = WhatsAppRecipients.resolve("לדני כהן בוואטסאפ תגיד למיה לוי שאני בדרך", book);
+        assertEquals("דני כהן", c.matches.hits.get(0).displayName);
+    }
+
+    @Test public void largeBookWithLongMessageResolvesQuickly() {
+        List<WhatsAppRecipients.Contact> book = new java.util.ArrayList<>();
+        String[] first = {"דני", "יוסי", "רונית", "מיה", "ליאת", "אורי", "שרון", "נועה", "עידו", "רועי", "גל", "הילה"};
+        String[] last = {"כהן", "לוי", "מזרחי", "ברק", "אברהם", "דהן", "שפירא", "גולן", "חדד", "כץ"};
+        for (int i = 0; i < 2000; i++) {
+            String f = first[i % first.length], l = last[(i / first.length) % last.length] + (i / 120);
+            book.add(full(f + " " + l, f, l, String.format("05%08d", 10000000 + i)));
+        }
+        book.add(full("נתי אתגר", "נתי", "אתגר", "0501234567"));
+        long start = System.nanoTime();
+        WhatsAppRecipients.Resolution r = WhatsAppRecipients.resolveHeard(
+            Arrays.asList(LONG_SAID, LONG_SAID + "."), LONG_SAID, book);
+        long ms = (System.nanoTime() - start) / 1_000_000;
+        assertEquals("נתי אתגר", r.command.name);
+        assertTrue(r.matches.one());
+        // Loose guard against a return of the per-candidate full scan (about 1s here before the early exit).
+        assertTrue("took " + ms + " ms", ms < 5000);
+    }
+
     private static WhatsAppRecipients.Contact named(String name, String phone) {
         return new WhatsAppRecipients.Contact(name, name, "", "", Collections.singletonList(mobile(phone)));
     }

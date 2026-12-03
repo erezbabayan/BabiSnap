@@ -323,7 +323,12 @@ public final class WhatsAppRecipients {
         List<Contact> list = withNumber(contacts);
         Resolution best = null;
         int bestDist = Integer.MAX_VALUE;
-        for (PersonTry tryPerson : personTries(utterance)) {
+        List<PersonTry> tries = personTries(utterance);
+        // Closest to the channel word first (stable, so equal distances keep their order). The winner is
+        // the same as trying them all: an exact contact beats every other rank, and among exact ones the
+        // closest wins, so the first exact one found is final and the rest need not be matched.
+        tries.sort((a, b) -> Integer.compare(a.distance, b.distance));
+        for (PersonTry tryPerson : tries) {
             Command cmd = tryPerson.cmd;
             if (cmd.target != Target.PERSON || cmd.name.isEmpty()) continue;
             String longKey = longestPersonKey(cmd);
@@ -333,6 +338,7 @@ public final class WhatsAppRecipients {
             if (betterPerson(best, bestDist, r, tryPerson.distance)) {
                 best = r;
                 bestDist = tryPerson.distance;
+                if (personRank(r) == 0) break;
             }
         }
         if (best != null && best.matches.code != MatchCode.NONE) return best;
@@ -996,16 +1002,18 @@ public final class WhatsAppRecipients {
     }
 
     private static int personRank(Resolution r) {
-        if (r.matches.one() && exactPerson(r)) return 0;
+        if (r.matches.code != MatchCode.NONE && exactPerson(r)) return 0;
         if (r.matches.one()) return 1;
         if (r.matches.code == MatchCode.MANY) return 2;
         return 9;
     }
 
+    /** Every hit is the spoken name in full (one contact, or several saved under the same name). */
     private static boolean exactPerson(Resolution r) {
-        if (!r.matches.one()) return false;
+        if (r.matches.code == MatchCode.NONE || r.matches.hits.isEmpty()) return false;
         String key = r.matches.usedKey != null && !r.matches.usedKey.isEmpty() ? r.matches.usedKey : r.command.name;
-        return exactFull(key, r.matches.hits.get(0));
+        for (Contact c : r.matches.hits) if (!exactFull(key, c)) return false;
+        return true;
     }
 
 
