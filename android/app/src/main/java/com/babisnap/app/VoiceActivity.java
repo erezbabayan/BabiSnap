@@ -36,7 +36,7 @@ public class VoiceActivity extends Activity {
     /** Speech hypotheses, primary first. Contact matching unions them; routing uses the first. */
     private final List<String> heard = new ArrayList<>();
 
-    private SpeechRecognizer rec; private View logo, halo; private TextView status, partial;
+    private SpeechRecognizer rec; private View logo, halo; private TextView status, partial, retry;
     private int listenRetries;
     private WhatsAppCapture waAudio;
     private boolean waRecording;
@@ -95,6 +95,8 @@ public class VoiceActivity extends Activity {
         setFinishOnTouchOutside(false);
         logo = findViewById(R.id.logo); halo = findViewById(R.id.halo);
         status = findViewById(R.id.status); partial = findViewById(R.id.partial);
+        retry = findViewById(R.id.retry);
+        retry.setOnClickListener(v -> { if (isFinishing() || cardClosed) return; listen(true); });
         findViewById(R.id.cancel).setOnClickListener(v -> { ended = true; tick.removeCallbacks(ticker); stopRec(); dropDraft(); done(null); });
         findViewById(R.id.settings).setOnClickListener(v -> openSettings());
         logo.setOnClickListener(v -> tapToFinish()); halo.setOnClickListener(v -> tapToFinish());
@@ -179,6 +181,31 @@ public class VoiceActivity extends Activity {
         catch (ActivityNotFoundException e) { done("אין שירות זיהוי דיבור בטלפון (התקינו את אפליקציית Google)"); }
     }
 
+    private void showNetworkError() {
+        if (status != null) status.setText("אין חיבור לאינטרנט");
+        if (partial != null) partial.setText("בדוק רשת ונסה שוב");
+        if (retry != null) retry.setVisibility(View.VISIBLE);
+        if (halo != null) {
+            halo.animate().cancel();
+            halo.setScaleX(1f); halo.setScaleY(1f);
+            halo.setAlpha(0.55f);
+        }
+        if (logo != null) {
+            logo.animate().cancel();
+            logo.setScaleX(1f); logo.setScaleY(1f);
+        }
+    }
+
+    /** Clears the no-network card and restores «מקשיב…» when listen() starts again. */
+    private void hideNetworkError() {
+        if (retry != null && retry.getVisibility() != View.GONE) {
+            retry.setVisibility(View.GONE);
+            if (status != null) status.setText("מקשיב…");
+            if (partial != null) partial.setText("");
+        }
+        if (halo != null) halo.setAlpha(1f);
+    }
+
     private void pulse(float level) {
         float s = 1f + Math.max(0f, Math.min(1f, (level + 2f) / 12f)) * 0.35f;
         halo.animate().scaleX(s).scaleY(s).setDuration(90).start();
@@ -217,6 +244,7 @@ public class VoiceActivity extends Activity {
 
     private void listen(boolean isRetry) {
         if (!isRetry) { listenRetries = 0; waCaptureGaveUp = false; }
+        hideNetworkError();
         silence = new SilenceDetector(android.os.SystemClock.elapsedRealtime()); ended = false;
         tick.removeCallbacks(ticker); tick.postDelayed(ticker, 250);
         stopRec();
@@ -258,6 +286,7 @@ public class VoiceActivity extends Activity {
                 ended = true; tick.removeCallbacks(ticker);
                 stopRec();
                 if (err == SpeechRecognizer.ERROR_NO_MATCH || err == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) done("לא נשמע דיבור");
+                else if (NetworkListenError.stayInApp(err)) showNetworkError();
                 else systemDialog();
             }
             public void onPartialResults(Bundle r) {
