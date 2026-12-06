@@ -73,6 +73,11 @@ final class WhatsNew {
         "משימה שמזכירה את המילה פגישה, כמו «משימה לתאם פגישה», נשמרת עכשיו כמשימה ולא נכנסת ליומן."
     };
 
+    /** Release notes for v2.55. Keyed in {@link #NOTES} as {@code "2.55"}. */
+    static final String[] NOTES_2_55 = {
+        "כשאין אינטרנט בזמן הקלטה, מופיעה עכשיו הודעה ברורה עם כפתור «נסה שוב», במקום החלון של Google."
+    };
+
     /**
      * Ordered registry of versions that have notes, oldest first. This is the single place
      * to edit when a new release should appear in the dialog: add {@code NOTES_X_Y} above
@@ -87,6 +92,7 @@ final class WhatsNew {
         m.put("2.52", NOTES_2_52);
         m.put("2.53", NOTES_2_53);
         m.put("2.54", NOTES_2_54);
+        m.put("2.55", NOTES_2_55);
         NOTES = Collections.unmodifiableMap(m);
     }
 
