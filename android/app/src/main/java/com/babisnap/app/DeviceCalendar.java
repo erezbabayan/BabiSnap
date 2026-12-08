@@ -24,9 +24,9 @@ final class DeviceCalendar {
     static final String PREF_NAME = "device_cal_name";
     static final String PREF_ON = "device_cal_on";
 
-    static final String ERR_PERMISSION = "אין גישה ליומן המכשיר. אשרו קריאה וכתיבה בהגדרות.";
-    static final String ERR_UNAVAILABLE = "היעד הוא יומן המכשיר, אבל אין יומן זמין. בחרו יומן בהגדרות, או החזירו את היעד ל-Google.";
-    static final String ERR_GONE = "היומן שנבחר לא זמין. בחרו יומן אחר בהגדרות.";
+    static final String ERR_PERMISSION = GCalLogic.DEVICE_ERR_PERMISSION;
+    static final String ERR_UNAVAILABLE = GCalLogic.DEVICE_ERR_UNAVAILABLE;
+    static final String ERR_GONE = GCalLogic.DEVICE_ERR_GONE;
     static final String ERR_REJECTED = "היומן לא קיבל את האירוע.";
     static final String ERR_FAILED = "לא נרשם ביומן המכשיר.";
 
@@ -34,11 +34,17 @@ final class DeviceCalendar {
         final long id;
         final String label;
         final boolean primary;
+        final String account;   // ACCOUNT_NAME, may be "" (used only to spot the Google account BabiSnap already writes to)
+        final String owner;     // OWNER_ACCOUNT, may be ""
 
-        Cal(long id, String label, boolean primary) {
+        Cal(long id, String label, boolean primary) { this(id, label, primary, "", ""); }
+
+        Cal(long id, String label, boolean primary, String account, String owner) {
             this.id = id;
             this.label = label;
             this.primary = primary;
+            this.account = account == null ? "" : account;
+            this.owner = owner == null ? "" : owner;
         }
     }
 
@@ -84,7 +90,8 @@ final class DeviceCalendar {
             CalendarContract.Calendars.CALENDAR_DISPLAY_NAME,
             CalendarContract.Calendars.ACCOUNT_NAME,
             CalendarContract.Calendars.CALENDAR_ACCESS_LEVEL,
-            CalendarContract.Calendars.IS_PRIMARY
+            CalendarContract.Calendars.IS_PRIMARY,
+            CalendarContract.Calendars.OWNER_ACCOUNT
         };
         String sel = CalendarContract.Calendars.CALENDAR_ACCESS_LEVEL + ">=? AND ("
             + CalendarContract.Calendars.VISIBLE + "=1 OR " + CalendarContract.Calendars.VISIBLE + " IS NULL)";
@@ -97,12 +104,15 @@ final class DeviceCalendar {
             int iAcct = cur.getColumnIndexOrThrow(CalendarContract.Calendars.ACCOUNT_NAME);
             int iAccess = cur.getColumnIndexOrThrow(CalendarContract.Calendars.CALENDAR_ACCESS_LEVEL);
             int iPrimary = cur.getColumnIndex(CalendarContract.Calendars.IS_PRIMARY);
+            int iOwner = cur.getColumnIndex(CalendarContract.Calendars.OWNER_ACCOUNT);
             while (cur.moveToNext()) {
                 int access = cur.isNull(iAccess) ? 0 : cur.getInt(iAccess);
                 if (!DeviceCalendarLogic.writable(access)) continue;
                 boolean primary = iPrimary >= 0 && !cur.isNull(iPrimary) && cur.getInt(iPrimary) == 1;
+                String acct = cur.getString(iAcct);
+                String owner = iOwner >= 0 && !cur.isNull(iOwner) ? cur.getString(iOwner) : "";
                 out.add(new Cal(cur.getLong(iId),
-                    DeviceCalendarLogic.calendarLabel(cur.getString(iName), cur.getString(iAcct)), primary));
+                    DeviceCalendarLogic.calendarLabel(cur.getString(iName), acct), primary, acct, owner));
             }
         }
         out.sort((a, b) -> {
@@ -128,6 +138,13 @@ final class DeviceCalendar {
         if (!hasPermission(c)) return ERR_PERMISSION;
         long id = Core.prefs(c).getLong(PREF_ID, -1L);
         if (!Core.prefs(c).getBoolean(PREF_ON, false) || id <= 0) return ERR_UNAVAILABLE;
+        return insertInto(c, id, p, spoken, clientId);
+    }
+
+    /** Same insert into one given phone calendar (a named calendar from «יומנים»). Null = saved. */
+    static String insertInto(Context c, long id, JSONObject p, String spoken, String clientId) {
+        if (!hasPermission(c)) return ERR_PERMISSION;
+        if (id <= 0) return ERR_GONE;
         if (clientId != null && CalQueue.alreadySent(c, clientId)) return null; // retry dedup
         try {
             if (!stillWritable(c, id)) return ERR_GONE;

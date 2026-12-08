@@ -324,7 +324,20 @@ public class MainActivity extends Activity {
     private void renderGoogleCalendars(LinearLayout conn) {
         String txt = GCalLogic.PRIMARY_LABEL;
         if (GCalStore.active(this)) txt = GCalLogic.rowSummary(GCalStore.enabled(this), GCalStore.defaultCal(this));
-        markRow(conn, DestIcon.Dest.CALENDAR, "יומנים", "יומנים", null, link(txt + " ▾", false, v -> openCalendars()));
+        LinearLayout act = new LinearLayout(this);
+        act.setOrientation(LinearLayout.HORIZONTAL); act.setLayoutDirection(View.LAYOUT_DIRECTION_RTL); act.setGravity(Gravity.CENTER_VERTICAL);
+        TextView info = link("ⓘ", false, v -> showCalendarsInfo());
+        info.setContentDescription("הסבר על יומנים");
+        act.addView(info);
+        act.addView(link(txt + " ▾", false, v -> openCalendars()));
+        markRow(conn, DestIcon.Dest.CALENDAR, "יומנים", "יומנים", null, act);
+    }
+
+    /** «ⓘ» next to «יומנים»: a short explanation, hidden until tapped. */
+    private void showCalendarsInfo() {
+        rtl(new AlertDialog.Builder(this).setTitle("איך עובדים היומנים")
+            .setMessage(GCalLogic.INFO_TEXT)
+            .setPositiveButton("הבנתי", null).show());
     }
 
     /**
@@ -349,7 +362,19 @@ public class MainActivity extends Activity {
                 if (isFinishing()) return;
                 if (list == null || list.isEmpty()) { calendarsUnavailable(); return; }
                 GCalStore.saveList(this, list);
-                showCalendarsDialog(list);
+                // phone calendars join the same list; same-Google-account ones are shown grey and never written
+                java.util.List<GCalLogic.Cal> merged = new java.util.ArrayList<>(list);
+                java.util.List<String> sameAsGoogle = new java.util.ArrayList<>();
+                boolean phoneOk = DeviceCalendar.hasPermission(this);
+                if (phoneOk) {
+                    try {
+                        GCalStore.PhoneCals pc = GCalStore.readPhone(this);
+                        GCalStore.saveDeviceList(this, pc.pickable);
+                        merged.addAll(pc.pickable);
+                        sameAsGoogle.addAll(pc.sameAsGoogle);
+                    } catch (Exception e) { phoneOk = false; }
+                }
+                showCalendarsDialog(merged, sameAsGoogle, phoneOk);
             });
         }, "gcal-list").start();
     }
@@ -359,7 +384,7 @@ public class MainActivity extends Activity {
     }
 
     /** Checkbox = «זמין להקלטות», round button = default calendar, long-press a name = short name for speech. Changes save at once. */
-    private void showCalendarsDialog(java.util.List<GCalLogic.Cal> fresh) {
+    private void showCalendarsDialog(java.util.List<GCalLogic.Cal> fresh, java.util.List<String> sameAsGoogle, boolean phoneOk) {
         final java.util.Map<String, String> aliases = GCalLogic.parseAliases(Core.prefs(this).getString(GCalStore.P_ALIAS, null));
         final java.util.Set<String> checked = new java.util.HashSet<>();
         final String[] def = {GCalLogic.PRIMARY};
@@ -403,7 +428,7 @@ public class MainActivity extends Activity {
                 row.setOrientation(LinearLayout.HORIZONTAL); row.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
                 row.setGravity(Gravity.CENTER_VERTICAL); row.setMinimumHeight(dp(48));
                 CheckBox cb = new CheckBox(this);
-                cb.setText(base.primary ? base.label() + " (\u2066" + base.name + "\u2069)" : base.label());
+                cb.setText(calendarRowText(base));
                 cb.setTextSize(15.5f); cb.setChecked(checked.contains(base.id)); cb.setMinHeight(dp(48));
                 cb.setOnCheckedChangeListener((b, on) -> {
                     if (on) checked.add(base.id);
@@ -427,6 +452,20 @@ public class MainActivity extends Activity {
                 row.addView(rb, new LinearLayout.LayoutParams(-2, -2));
                 box.addView(row);
             }
+            for (String dup : sameAsGoogle) {
+                CheckBox cb = new CheckBox(this);
+                cb.setText("\u2068" + dup + "\u2069 · " + GCalLogic.SAME_AS_GOOGLE_TAG);
+                cb.setTextSize(15.5f); cb.setEnabled(false); cb.setChecked(false); cb.setMinHeight(dp(48));
+                cb.setTextColor(MUTED);
+                box.addView(cb, new LinearLayout.LayoutParams(-1, -2));
+            }
+            if (!phoneOk) {
+                TextView ph = new TextView(this);
+                ph.setText("כדי לראות כאן גם יומנים מהטלפון, חברו את «יומן המכשיר» בהגדרות.");
+                ph.setTextSize(12.5f); ph.setTextColor(MUTED); ph.setPadding(0, dp(6), 0, dp(6));
+                ph.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
+                box.addView(ph);
+            }
         };
         redraw[0].run();
         rtl(new AlertDialog.Builder(this).setTitle("יומנים")
@@ -441,13 +480,22 @@ public class MainActivity extends Activity {
             .show());
     }
 
+    /** Row text in «יומנים»: Google rows as before; phone rows say «בטלפון» and keep the account visible. */
+    private static String calendarRowText(GCalLogic.Cal c) {
+        if (GCalLogic.isDevice(c)) {
+            String name = "\u2068" + c.name + "\u2069";
+            return (c.alias.isEmpty() ? name : c.alias + " (" + name + ")") + " · בטלפון";
+        }
+        return c.primary ? c.label() + " (\u2066" + c.name + "\u2069)" : c.label();
+    }
+
     private void editAlias(GCalLogic.Cal cal, java.util.Map<String, String> aliases, java.util.Set<String> checked, String[] def, Runnable redraw) {
         final EditText et = new EditText(this);
         et.setLayoutDirection(View.LAYOUT_DIRECTION_RTL); et.setSingleLine(true);
         et.setText(aliases.containsKey(cal.id) ? aliases.get(cal.id) : "");
         et.setHint(cal.primary ? GCalLogic.PRIMARY_LABEL : cal.name);
         rtl(new AlertDialog.Builder(this).setTitle("שם קצר לדיבור")
-            .setMessage("«ביומן " + (cal.alias.isEmpty() ? cal.label() : cal.alias) + "». ריק = השם של Google.")
+            .setMessage("«ביומן " + (cal.alias.isEmpty() ? cal.label() : cal.alias) + "». ריק = " + (GCalLogic.isDevice(cal) ? "שם היומן." : "השם של Google."))
             .setView(et)
             .setPositiveButton("שמור", (d, w) -> {
                 String v = et.getText().toString().trim();

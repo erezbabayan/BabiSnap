@@ -42,6 +42,23 @@ public final class DeviceCalendarLogic {
         return name + " · " + acct;
     }
 
+    /**
+     * A phone calendar that belongs to the same Google account BabiSnap writes to (account or owner = that email) is the same
+     * destination as Google: it is shown once (grey) and never written separately, so no meeting appears twice.
+     */
+    public static boolean sameGoogleAccount(String googleEmail, String accountName, String ownerAccount) {
+        String g = email(googleEmail);
+        if (g == null) return false;
+        return g.equals(email(accountName)) || g.equals(email(ownerAccount));
+    }
+
+    private static String email(String s) {
+        if (s == null) return null;
+        String t = s.trim().toLowerCase(java.util.Locale.ROOT);
+        int at = t.indexOf('@');
+        return at > 0 && at < t.length() - 1 && t.indexOf(' ') < 0 ? t : null;
+    }
+
     public static final class Event {
         public final String title, location, description, timeZone;
         public final boolean allDay;

@@ -66,7 +66,9 @@ public final class CalQueue {
         boolean device = CalQueueLogic.ROUTE_DEVICE.equals(route);
         int n = device || calendarIds == null || calendarIds.isEmpty() ? 1 : calendarIds.size();
         for (int i = 0; i < n; i++) {
-            String calId = device || calendarIds == null || i >= calendarIds.size() ? null : calendarIds.get(i);
+            String calId = calendarIds == null || i >= calendarIds.size() ? null : calendarIds.get(i);
+            // the device route keeps only a named phone calendar («device:N»); absent = the old single device calendar
+            if (device && !GCalLogic.isDevice(calId)) calId = null;
             String label = calendarLabels == null || i >= calendarLabels.size() ? null : calendarLabels.get(i);
             enqueueOne(c, GCalLogic.childId(clientId, i), clientId, route, parsed, spoken, i == 0 ? emails : null,
                 attendeesReady, calId, label);
@@ -403,12 +405,26 @@ public final class CalQueue {
         private Result doDevice(Context c, String id, JSONObject item) {
             try {
                 JSONObject p = toParsed(item);
-                String err = DeviceCalendar.insert(c, p, item.optString("spoken"), id);
+                String calId = item.optString("calendarId", "");
+                String err = GCalLogic.isDevice(calId)
+                    ? DeviceCalendar.insertInto(c, GCalLogic.deviceProviderId(calId), p, item.optString("spoken"), id)
+                    : DeviceCalendar.insert(c, p, item.optString("spoken"), id);
                 if (err == null) {
                     markSent(c, id);
                     remove(c, id);
                     note(c, "אין");
                     return Result.success();
+                }
+                if (GCalLogic.deviceShouldFallBack(calId, err)) {
+                    // named phone calendar gone / no permission: write to Google primary once, tell the user, never lose the meeting
+                    String label = item.optString("calendarLabel", "");
+                    GCalStore.forget(c, calId);
+                    update(c, id, o -> { o.put("route", CalQueueLogic.ROUTE_GOOGLE); o.remove("calendarId"); o.put("fellBackFrom", label); });
+                    String msg = GCalLogic.deviceFallbackMessage(label);
+                    note(c, msg);
+                    notifyFallback(c, msg);
+                    JSONObject now = find(c, id);
+                    return now == null ? Result.success() : doGoogle(c, id, now);
                 }
                 fail(c, id, err);
                 return Result.success();

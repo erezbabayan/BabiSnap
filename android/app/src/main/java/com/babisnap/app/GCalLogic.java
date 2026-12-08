@@ -185,6 +185,8 @@ public final class GCalLogic {
     public static String normalize(String s) {
         if (s == null) return "";
         String t = s.replaceAll("[\\u0591-\\u05C7]", "").toLowerCase(java.util.Locale.ROOT);
+        // geresh / gershayim inside a word (משכ"ל, משכ״ל, צ'ק) are dropped, so «משכל» and «משכ"ל» are the same name
+        t = t.replaceAll("(?<=\\p{L})[\"'\\u05F3\\u05F4\\u201C\\u201D\\u2018\\u2019](?=\\p{L})", "");
         t = t.replaceAll("[\\p{Punct}\\u05BE\\u05F3\\u05F4\\u201C\\u201D\\u2018\\u2019\\u2013\\u2014]", " ");
         return t.replaceAll("\\s+", " ").trim();
     }
@@ -361,6 +363,94 @@ public final class GCalLogic {
         return "היומן " + n + " לא זמין או שאין הרשאת כתיבה – הפגישה נרשמה ביומן הראשי";
     }
     public static final String FALLBACK_TITLE = "הפגישה נרשמה ביומן הראשי";
+
+    // ---------------------------------------------------------------- phone calendars in the same list
+
+    /**
+     * Phone calendars (Calendar Provider) live in the same «יומנים» list as Google calendars. Their id is
+     * {@code device:<Calendar Provider _ID>} so the selection, default, short names and «ביומן X» routing above work unchanged.
+     */
+    public static final String DEVICE_PREFIX = "device:";
+
+    public static boolean isDevice(String id) { return id != null && id.startsWith(DEVICE_PREFIX); }
+    public static boolean isDevice(Cal c) { return c != null && isDevice(c.id); }
+
+    public static String deviceCalId(long providerId) { return DEVICE_PREFIX + providerId; }
+
+    /** Calendar Provider _ID of a {@code device:} id, or -1. */
+    public static long deviceProviderId(String id) {
+        if (!isDevice(id)) return -1L;
+        try { long v = Long.parseLong(id.substring(DEVICE_PREFIX.length())); return v > 0 ? v : -1L; }
+        catch (NumberFormatException e) { return -1L; }
+    }
+
+    /**
+     * One meeting is never written to Google AND a phone calendar. When a phone calendar is among the targets, only the
+     * first named calendar is kept (spoken order). Google-only targets keep today's behaviour (one item per Google calendar).
+     */
+    public static List<Cal> singleDestination(List<Cal> targets) {
+        List<Cal> out = new ArrayList<>();
+        if (targets == null || targets.isEmpty()) return out;
+        boolean anyDevice = false;
+        for (Cal c : targets) if (isDevice(c)) anyDevice = true;
+        if (!anyDevice) { out.addAll(targets); return out; }
+        out.add(targets.get(0));
+        return out;
+    }
+
+    /** Result of checking phone targets before the card: the calendars to write, and the label that fell back (or null). */
+    public static final class Resolved {
+        public final List<Cal> targets;
+        public final String fellBackFrom;
+        Resolved(List<Cal> targets, String fellBackFrom) { this.targets = targets; this.fellBackFrom = fellBackFrom; }
+    }
+
+    /**
+     * A phone calendar that is gone or not writable any more is replaced by Google primary (never lost, never written twice).
+     * {@code writableDeviceIds} = the {@code device:} ids that can be written now.
+     */
+    public static Resolved resolveDevice(List<Cal> targets, Set<String> writableDeviceIds) {
+        List<Cal> out = new ArrayList<>();
+        String fell = null;
+        Cal primary = new Cal(PRIMARY, "", "", true);
+        for (Cal c : targets == null ? Collections.<Cal>emptyList() : targets) {
+            if (isDevice(c) && (writableDeviceIds == null || !writableDeviceIds.contains(c.id))) {
+                if (fell == null) fell = c.label();
+                if (!out.contains(primary)) out.add(primary);
+            } else if (!out.contains(c)) out.add(c);
+        }
+        return new Resolved(out, fell);
+    }
+
+    /** Short Hebrew notice when a phone calendar could not be used. */
+    public static String deviceFallbackMessage(String calendarLabel) {
+        String n = calendarLabel == null || calendarLabel.isEmpty() ? "שנבחר" : "«" + calendarLabel + "»";
+        return "היומן " + n + " בטלפון לא זמין – הפגישה נרשמה ביומן Google";
+    }
+
+    /** Same notice on the card, before the meeting is saved. */
+    public static String deviceFallbackCardMessage(String calendarLabel) {
+        String n = calendarLabel == null || calendarLabel.isEmpty() ? "שנבחר" : "«" + calendarLabel + "»";
+        return "היומן " + n + " בטלפון לא זמין – הפגישה תירשם ביומן Google";
+    }
+
+    /** True for the queue errors after which a named phone calendar is skipped and the meeting goes to Google primary. */
+    public static boolean deviceShouldFallBack(String calendarId, String error) {
+        if (!isDevice(calendarId) || error == null) return false;
+        return error.equals(DEVICE_ERR_GONE) || error.equals(DEVICE_ERR_PERMISSION) || error.equals(DEVICE_ERR_UNAVAILABLE);
+    }
+    // the same strings as DeviceCalendar.ERR_* (kept here so the decision is unit-tested without Android)
+    public static final String DEVICE_ERR_PERMISSION = "אין גישה ליומן המכשיר. אשרו קריאה וכתיבה בהגדרות.";
+    public static final String DEVICE_ERR_UNAVAILABLE = "היעד הוא יומן המכשיר, אבל אין יומן זמין. בחרו יומן בהגדרות, או החזירו את היעד ל-Google.";
+    public static final String DEVICE_ERR_GONE = "היומן שנבחר לא זמין. בחרו יומן אחר בהגדרות.";
+
+    /** Hidden explanation behind the «ⓘ» next to «יומנים» in Settings. */
+    public static final String INFO_TEXT =
+        "כל פגישה נרשמת ביומן אחד: ביומן שאמרת בהקלטה (\"ביומן משפחה\"), ואם לא אמרת, בברירת המחדל. "
+        + "לחיצה ארוכה על יומן נותנת לו שם לדיבור. יומן בטלפון של אותו חשבון Google לא נרשם פעמיים.";
+
+    /** Grey tag on a phone calendar that is the same Google account. Maqaf (U+05BE) keeps «ב־Google» in RTL order. */
+    public static final String SAME_AS_GOOGLE_TAG = "כבר ב\u05BEGoogle";
 
     // ---------------------------------------------------------------- aliases (id → short name) helpers
 
