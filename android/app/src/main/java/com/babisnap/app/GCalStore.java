@@ -21,7 +21,8 @@ final class GCalStore {
     static final String P_CHECKED = "gcal_checked";  // ids available for recordings (JSON array)
     static final String P_DEFAULT = "gcal_default";  // id of the default calendar
     static final String P_ALIAS = "gcal_alias";      // id → short name (JSON object)
-    static final String[] ALL = {P_ON, P_LIST, P_CHECKED, P_DEFAULT, P_ALIAS};
+    static final String P_DEVICE = "gcal_device_list"; // cached phone calendars (ids «device:N»), refreshed only when the list is opened
+    static final String[] ALL = {P_ON, P_LIST, P_CHECKED, P_DEFAULT, P_ALIAS, P_DEVICE};
 
     /** True only when the user chose something beyond primary AND a calendar list is cached. Never makes a network call. */
     static boolean active(Context c) {
@@ -31,9 +32,40 @@ final class GCalStore {
         return GCalLogic.customised(enabled(c), defaultCal(c));
     }
 
+    /** Google calendars first (as cached), then the phone calendars the user can pick (same-Google-account ones excluded). */
     static List<GCalLogic.Cal> all(Context c) {
         SharedPreferences p = Core.prefs(c);
-        return GCalLogic.withAliases(GCalLogic.fromCache(p.getString(P_LIST, null)), GCalLogic.parseAliases(p.getString(P_ALIAS, null)));
+        List<GCalLogic.Cal> list = new java.util.ArrayList<>(GCalLogic.fromCache(p.getString(P_LIST, null)));
+        list.addAll(GCalLogic.fromCache(p.getString(P_DEVICE, null)));
+        return GCalLogic.withAliases(list, GCalLogic.parseAliases(p.getString(P_ALIAS, null)));
+    }
+
+    static void saveDeviceList(Context c, List<GCalLogic.Cal> cals) {
+        Core.prefs(c).edit().putString(P_DEVICE, GCalLogic.toCache(cals)).apply();
+    }
+
+    /** Phone calendars split into pickable ones and ones that are the same Google account (shown grey, never written). */
+    static final class PhoneCals {
+        final List<GCalLogic.Cal> pickable = new java.util.ArrayList<>();
+        final List<String> sameAsGoogle = new java.util.ArrayList<>();
+    }
+
+    /** Reads the phone calendars now. Throws SecurityException without calendar permission. */
+    static PhoneCals readPhone(Context c) {
+        PhoneCals out = new PhoneCals();
+        String email = Core.prefs(c).getString("email", null);
+        for (DeviceCalendar.Cal d : DeviceCalendar.listWritable(c)) {
+            if (DeviceCalendarLogic.sameGoogleAccount(email, d.account, d.owner)) out.sameAsGoogle.add(d.label);
+            else out.pickable.add(new GCalLogic.Cal(GCalLogic.deviceCalId(d.id), d.label, "", false));
+        }
+        return out;
+    }
+
+    /** {@code device:} ids that can be written right now (empty without permission). Never throws. */
+    static Set<String> writableDeviceIds(Context c) {
+        Set<String> s = new HashSet<>();
+        try { for (GCalLogic.Cal x : readPhone(c).pickable) s.add(x.id); } catch (Exception ignored) { }
+        return s;
     }
 
     static Set<String> checked(Context c) {

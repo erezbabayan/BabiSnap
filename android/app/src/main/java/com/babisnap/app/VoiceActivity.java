@@ -371,6 +371,7 @@ public class VoiceActivity extends Activity {
     private final List<GCalLogic.Cal> calTargets = new ArrayList<>();
     private final List<List<GCalLogic.Cal>> calAmbiguous = new ArrayList<>();
     private GCalLogic.Cal calDefault;
+    private String calFallback; // label of a phone calendar that is not usable now (meeting goes to Google primary)
     private TextView calChip;
     private android.animation.ObjectAnimator meetingBarAnim;
 
@@ -380,26 +381,59 @@ public class VoiceActivity extends Activity {
      * Does nothing (returns c) when the feature is not active, the device calendar is the destination, or no enabled calendar is named.
      */
     private Classifier.Result routeGoogleCalendars(Classifier.Result c) {
-        calEnabled.clear(); calTargets.clear(); calAmbiguous.clear(); calDefault = null;
+        calEnabled.clear(); calTargets.clear(); calAmbiguous.clear(); calDefault = null; calFallback = null;
         try {
             if (DeviceCalendarLogic.DEVICE.equals(Core.prefs(this).getString(DeviceCalendar.PREF_DEST, DeviceCalendarLogic.GOOGLE))) return c;
             if (!GCalStore.active(this)) return c;
             calEnabled.addAll(GCalStore.enabled(this));
             calDefault = GCalStore.defaultCal(this);
             GCalLogic.Routing rt = GCalLogic.route(spoken, calEnabled);
+            if (rt.matched) { calTargets.addAll(GCalLogic.singleDestination(rt.targets)); calAmbiguous.addAll(rt.ambiguous); }
+            checkPhoneCalendars();
             if (!rt.matched) return c;
-            calTargets.addAll(rt.targets); calAmbiguous.addAll(rt.ambiguous);
             boolean explicitTime = !parsed.optBoolean("timeDefaulted", true) || parsed.optBoolean("allDay", false);
             Classifier.Result c2 = Classifier.classify(rt.text, explicitTime, Core.whatsAppEnabled(this));
             return RouteGate.dest(c2.kind) == RouteGate.Dest.CALENDAR ? c2 : c;
         } catch (Exception e) {
             // never break recording → Calendar: any problem here = old behaviour (primary)
-            calEnabled.clear(); calTargets.clear(); calAmbiguous.clear(); calDefault = null;
+            calEnabled.clear(); calTargets.clear(); calAmbiguous.clear(); calDefault = null; calFallback = null;
             return c;
         }
     }
 
     private boolean useCalendars() { return meetingRoute == DeviceCalendarLogic.Route.GOOGLE && !calEnabled.isEmpty(); }
+
+    /** A named / default phone calendar that is gone or not writable → Google primary, with a short note on the card. */
+    private void checkPhoneCalendars() {
+        boolean any = GCalLogic.isDevice(calDefault);
+        for (GCalLogic.Cal t : calTargets) if (GCalLogic.isDevice(t)) any = true;
+        if (!any) return;
+        java.util.Set<String> ok = GCalStore.writableDeviceIds(this);
+        if (GCalLogic.isDevice(calDefault) && !ok.contains(calDefault.id)) {
+            calFallback = calDefault.label();
+            calDefault = new GCalLogic.Cal(GCalLogic.PRIMARY, "", "", true);
+        }
+        if (calTargets.isEmpty()) return;
+        GCalLogic.Resolved r = GCalLogic.resolveDevice(calTargets, ok);
+        if (r.fellBackFrom != null) calFallback = r.fellBackFrom;
+        calTargets.clear(); calTargets.addAll(r.targets);
+    }
+
+    /** The one phone calendar this meeting goes to, or null (Google, or the old single device destination). */
+    private GCalLogic.Cal phoneTarget() {
+        if (!useCalendars()) return null;
+        List<GCalLogic.Cal> t = currentTargets();
+        return t.size() == 1 && GCalLogic.isDevice(t.get(0)) ? t.get(0) : null;
+    }
+
+    /** Written through Calendar Provider (no email invites): the old device destination or a named phone calendar. */
+    private boolean writesToPhone() { return meetingRoute == DeviceCalendarLogic.Route.DEVICE || phoneTarget() != null; }
+
+    private String meetingHeadline() {
+        GCalLogic.Cal p = phoneTarget();
+        if (p != null) return CalQueueLogic.cardHeadlineNamed(p.label());
+        return CalQueueLogic.cardHeadline(meetingRoute == DeviceCalendarLogic.Route.DEVICE);
+    }
 
     private List<GCalLogic.Cal> currentTargets() { return GCalLogic.targetsFor(calTargets, calDefault); }
 
@@ -424,6 +458,8 @@ public class VoiceActivity extends Activity {
         String t = !calAmbiguous.isEmpty() ? GCalLogic.CHIP_PICK : GCalLogic.chipText(currentTargets()) + (editable ? " ▾" : "");
         calChip.setText(t);
         calChip.setContentDescription(t);
+        TextView head = findViewById(R.id.headline);
+        if (head != null && calAmbiguous.isEmpty()) head.setText(meetingHeadline());
     }
 
     /** Tap the calendar chip: pick the calendar for this meeting before it is saved (one tap + one choice). */
@@ -495,6 +531,13 @@ public class VoiceActivity extends Activity {
         List<String> emails = attendeesReady ? InviteFlow.attendees(invitees) : new ArrayList<>();
         jobClientId = draftId;
         if (useCalendars()) {
+            GCalLogic.Cal phone = phoneTarget();
+            if (phone != null) {
+                // one named phone calendar: Calendar Provider only, never also Google (no invites from the phone path)
+                CalQueue.enqueue(getApplicationContext(), draftId, CalQueueLogic.ROUTE_DEVICE, parsed, spoken, new ArrayList<>(), true,
+                    java.util.Collections.singletonList(phone.id), java.util.Collections.singletonList(phone.label()));
+                return;
+            }
             // calendar(s) fixed now and stored in the queue item(s); primary first, one item per calendar
             List<GCalLogic.Cal> w = GCalLogic.writeOrder(currentTargets());
             CalQueue.enqueue(getApplicationContext(), draftId, route, parsed, spoken, emails, attendeesReady, GCalLogic.ids(w), GCalLogic.labels(w));
@@ -595,7 +638,7 @@ public class VoiceActivity extends Activity {
         inviteQueries = new ArrayList<>();
         JSONArray a = parsed.optJSONArray("invite");
         for (int i = 0; a != null && i < a.length(); i++) inviteQueries.add(a.optString(i));
-        if (meetingRoute == DeviceCalendarLogic.Route.DEVICE || !InviteFlow.wanted(inviteQueries, Core.sendInvites(this), true)) {
+        if (writesToPhone() || !InviteFlow.wanted(inviteQueries, Core.sendInvites(this), true)) {
             showMeetingCard(); return;
         }
         if (checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED) { resolveInvites(); return; }
@@ -635,8 +678,7 @@ public class VoiceActivity extends Activity {
         setContentView(R.layout.card_saved);
         getWindow().setBackgroundDrawableResource(android.R.color.transparent);
         DestIcon.head(findViewById(R.id.check), DestIcon.Dest.CALENDAR);
-        ((TextView) findViewById(R.id.headline)).setText(
-            CalQueueLogic.cardHeadline(meetingRoute == DeviceCalendarLogic.Route.DEVICE));
+        ((TextView) findViewById(R.id.headline)).setText(meetingHeadline());
         TextView chip = findViewById(R.id.chip); chip.setText("פגישה");
         DestIcon.chip(chip, DestIcon.Dest.CALENDAR);
         ((TextView) findViewById(R.id.summary)).setText(CardText.meeting(p.optString("title"), p.optInt("d"), p.optInt("m"), p.optInt("y"),
@@ -704,7 +746,8 @@ public class VoiceActivity extends Activity {
                     break;
             }
         }
-        String deviceNote = InviteFlow.deviceInviteNote(meetingRoute == DeviceCalendarLogic.Route.DEVICE, inviteQueries);
+        if (calFallback != null) box.addView(InviteViews.strip(this, false, GCalLogic.deviceFallbackCardMessage(calFallback), null));
+        String deviceNote = InviteFlow.deviceInviteNote(writesToPhone(), inviteQueries);
         if (deviceNote != null) box.addView(InviteViews.strip(this, false, deviceNote, null));
         else if (InviteFlow.settingOffHint(inviteQueries, Core.sendInvites(this)))
             box.addView(InviteViews.strip(this, false, InviteFlow.SETTING_OFF_STRIP, null));

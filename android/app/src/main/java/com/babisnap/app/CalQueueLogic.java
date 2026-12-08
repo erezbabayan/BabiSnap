@@ -71,6 +71,12 @@ public final class CalQueueLogic {
         return device ? "פגישה · יירשם ביומן המכשיר" : "פגישה · יירשם ביומן גוגל";
     }
 
+    /** A named phone calendar from «יומנים»: «פגישה · יירשם ביומן משכ"ל». */
+    public static String cardHeadlineNamed(String calendarLabel) {
+        String n = calendarLabel == null || calendarLabel.trim().isEmpty() ? "המכשיר" : calendarLabel.trim();
+        return "פגישה · יירשם ביומן " + n;
+    }
+
     public static final String ENQUEUED_TOAST = "נשמר · נשלח ליומן";
     public static final String NOTIF_CHANNEL = "babisnap_calendar";
     public static final String NOTIF_TITLE_FAIL = "פגישה לא נשמרה ביומן";
