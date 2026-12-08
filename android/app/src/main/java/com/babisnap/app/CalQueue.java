@@ -42,7 +42,7 @@ public final class CalQueue {
     private static final String SENT = "cal_sent_ids";
     private static final String LAST_ERR = "cal_last_error";
     private static final Object TOKEN_LOCK = new Object();
-    private static final int NOTIF_FAIL = 7101, NOTIF_AUTH = 7102, NOTIF_FALLBACK = 7103;
+    private static final int NOTIF_FAIL = 7101, NOTIF_AUTH = 7102, NOTIF_FALLBACK = 7103, NOTIF_GUESTS = 7104;
 
     /** One meeting ready to write. emails may be empty; set later for picker-mode invites. */
     public static void enqueue(Context c, String clientId, String route, JSONObject parsed, String spoken, List<String> emails) {
@@ -99,6 +99,7 @@ public final class CalQueue {
             o.put("emails", ea);
             o.put("attendeesReady", attendeesReady);
             o.put("status", "pending");
+            o.put("queuedAt", System.currentTimeMillis());
             synchronized (CalQueue.class) {
                 JSONArray q = queue(c);
                 for (int i = 0; i < q.length(); i++) {
@@ -350,6 +351,26 @@ public final class CalQueue {
         }
     }
 
+    /** Soft notice: the meeting WAS saved to the phone calendar; its guests could not be attached. */
+    static void notifyGuests(Context c, String body) {
+        ensureChannel(c);
+        Intent i = new Intent(c, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        PendingIntent pi = PendingIntent.getActivity(c, 3, i, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        android.app.Notification.Builder b = Build.VERSION.SDK_INT >= 26
+            ? new android.app.Notification.Builder(c, CalQueueLogic.NOTIF_CHANNEL)
+            : new android.app.Notification.Builder(c);
+        b.setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle(CalQueueLogic.NOTIF_TITLE_GUESTS)
+            .setContentText(body)
+            .setStyle(new android.app.Notification.BigTextStyle().bigText(body))
+            .setAutoCancel(true)
+            .setContentIntent(pi);
+        NotificationManager nm = c.getSystemService(NotificationManager.class);
+        if (nm != null) {
+            try { nm.notify(NOTIF_GUESTS, b.build()); } catch (SecurityException ignored) {}
+        }
+    }
+
     static void notifyAuth(Context c) {
         ensureChannel(c);
         Intent i = new Intent(c, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
@@ -406,20 +427,33 @@ public final class CalQueue {
             try {
                 JSONObject p = toParsed(item);
                 String calId = item.optString("calendarId", "");
-                String err = GCalLogic.isDevice(calId)
-                    ? DeviceCalendar.insertInto(c, GCalLogic.deviceProviderId(calId), p, item.optString("spoken"), id)
-                    : DeviceCalendar.insert(c, p, item.optString("spoken"), id);
+                // guests: written with the event (Attendees rows; the calendar's sync adapter sends the invitation)
+                List<String> guests = new ArrayList<>();
+                JSONArray ea = item.optJSONArray("emails");
+                for (int i = 0; ea != null && i < ea.length(); i++) if (!ea.optString(i).isEmpty()) guests.add(ea.optString(i));
+                if (CalQueueLogic.waitForPicker(item.optBoolean("attendeesReady", true), item.optLong("queuedAt", 0L), System.currentTimeMillis())) {
+                    note(c, "אין");
+                    return Result.success();   // the contact picker is still open: setAttendees() runs this item again with the final guests
+                }
+                DeviceCalendar.Saved saved = GCalLogic.isDevice(calId)
+                    ? DeviceCalendar.insertInto(c, GCalLogic.deviceProviderId(calId), p, item.optString("spoken"), id, guests)
+                    : DeviceCalendar.insert(c, p, item.optString("spoken"), id, guests);
+                String err = saved.error;
                 if (err == null) {
                     markSent(c, id);
                     remove(c, id);
                     note(c, "אין");
+                    if (saved.guestsFailed) {   // the event stays saved; only the guests did not make it
+                        note(c, CalQueueLogic.NOTIF_BODY_GUESTS);
+                        notifyGuests(c, CalQueueLogic.NOTIF_BODY_GUESTS);
+                    }
                     return Result.success();
                 }
                 if (GCalLogic.deviceShouldFallBack(calId, err)) {
                     // named phone calendar gone / no permission: write to Google primary once, tell the user, never lose the meeting
                     String label = item.optString("calendarLabel", "");
                     GCalStore.forget(c, calId);
-                    update(c, id, o -> { o.put("route", CalQueueLogic.ROUTE_GOOGLE); o.remove("calendarId"); o.put("fellBackFrom", label); });
+                    update(c, id, o -> CalQueueLogic.toGoogleFallback(o, label));
                     String msg = GCalLogic.deviceFallbackMessage(label);
                     note(c, msg);
                     notifyFallback(c, msg);
