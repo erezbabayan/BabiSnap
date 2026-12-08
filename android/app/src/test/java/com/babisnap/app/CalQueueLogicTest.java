@@ -49,7 +49,7 @@ public class CalQueueLogicTest {
         assertTrue(CalQueueLogic.statusTitle(0, 0, 1).contains("אישור"));
         assertTrue(CalQueueLogic.statusTitle(0, 3, 0).contains("נכשלו"));
         assertTrue(CalQueueLogic.cardHeadline(false).contains("גוגל"));
-        assertTrue(CalQueueLogic.cardHeadline(true).contains("המכשיר"));
+        assertTrue(CalQueueLogic.cardHeadline(true).contains("המכשיר")); // kept for old callers; the card now names the real calendar (GCalLogic.headline)
     }
 
     @Test public void phoneItemWaitsForTheContactPickerThenWritesOnce() {

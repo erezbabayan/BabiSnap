@@ -115,12 +115,15 @@ public class UnifiedCalendarsTest {
         assertEquals("Google targets are not touched", Collections.singletonList(FAMILY), g.targets);
     }
 
-    @Test public void queueFallsBackOnlyForANamedPhoneCalendarThatIsGoneOrBlocked() {
+    @Test public void queueFallsBackForAPhoneCalendarThatIsGoneBlockedOrDisconnected() {
         assertTrue(GCalLogic.deviceShouldFallBack(PHONE_WORK.id, DeviceCalendar.ERR_GONE));
         assertTrue(GCalLogic.deviceShouldFallBack(PHONE_WORK.id, DeviceCalendar.ERR_PERMISSION));
+        assertTrue("«יומן המכשיר» disconnected", GCalLogic.deviceShouldFallBack(PHONE_WORK.id, DeviceCalendar.ERR_UNAVAILABLE));
         assertFalse("a provider failure is not a fallback", GCalLogic.deviceShouldFallBack(PHONE_WORK.id, DeviceCalendar.ERR_FAILED));
-        assertFalse("old single device destination keeps its behaviour", GCalLogic.deviceShouldFallBack("", DeviceCalendar.ERR_GONE));
-        assertFalse(GCalLogic.deviceShouldFallBack(FAMILY.id, DeviceCalendar.ERR_GONE));
+        assertFalse(GCalLogic.deviceShouldFallBack(PHONE_WORK.id, null));
+        assertTrue("items of the old single-calendar days (no calendar id) now go to Google instead of failing",
+            GCalLogic.deviceShouldFallBack("", DeviceCalendar.ERR_UNAVAILABLE));
+        assertTrue(GCalLogic.deviceShouldFallBack("", DeviceCalendar.ERR_GONE));
     }
 
     @Test public void hebrewTexts() {

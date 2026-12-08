@@ -102,6 +102,7 @@ public class MainActivity extends Activity {
     }
 
     private void render() {
+        GCalStore.migrateLegacyDevice(this); // once: the old «יעד לפגישות = יומן המכשיר» becomes the default of «יומנים»
         content.removeAllViews();
         content.addView(recordButton());
 
@@ -111,8 +112,9 @@ public class MainActivity extends Activity {
         String email = Core.prefs(this).getString("email", null);
         if (email != null) markRow(conn, DestIcon.Dest.CALENDAR, "יומן Google", "Google יומן", ok("מחובר ✓", " · \u2066" + email + "\u2069"), link("התנתק", false, v -> signOut()));
         else markRow(conn, DestIcon.Dest.CALENDAR, "יומן Google", "Google יומן", plain("לשמירת פגישות"), pill("התחבר", v -> signIn()));
-        if (email != null && GCalLogic.FEATURE_AVAILABLE) renderGoogleCalendars(conn);
         renderDeviceCalendar(conn);
+        // «יומנים» also without Google when the phone calendar is connected (phone calendars only)
+        if (GCalLogic.FEATURE_AVAILABLE && (email != null || DeviceCalendar.connected(this))) renderGoogleCalendars(conn);
         boolean btk = BabiTk.hasToken(this);
         if (btk) markRow(conn, DestIcon.Dest.TASK, "BabiTk", "BabiTk · מחברת", ok("מחובר ✓", " · משימות והערות"), link("נתק", false, v -> { BabiTk.disconnect(this);
             Toast.makeText(this, "נותק – הטוקן נמחק מהמכשיר", Toast.LENGTH_SHORT).show(); render(); }));
@@ -210,30 +212,18 @@ public class MainActivity extends Activity {
 
     private void openBabiTk() { startActivity(new Intent(this, BabiTkSettingsActivity.class)); }
 
-    /** Same connections card as Google: connect, pick a writable phone calendar, then optionally make it the destination. */
+    /**
+     * «יומן המכשיר»: connect / disconnect only. Connecting gives the calendar permission; the phone calendars then appear in «יומנים»,
+     * where the default and the short names are chosen. No calendar is picked here any more.
+     */
     private void renderDeviceCalendar(LinearLayout conn) {
         boolean perm = DeviceCalendar.hasPermission(this);
         if (perm) Core.prefs(this).edit()
             .remove(blockedKey(Manifest.permission.READ_CALENDAR))
             .remove(blockedKey(Manifest.permission.WRITE_CALENDAR)).apply();
         boolean blocked = !perm && (isBlocked(this, Manifest.permission.READ_CALENDAR) || isBlocked(this, Manifest.permission.WRITE_CALENDAR));
-        long savedId = Core.prefs(this).getLong(DeviceCalendar.PREF_ID, -1L);
-        boolean saved = perm && Core.prefs(this).getBoolean(DeviceCalendar.PREF_ON, false) && savedId > 0;
-        boolean alive = true;
-        if (saved) {
-            try { alive = DeviceCalendar.stillWritable(this, savedId); }
-            catch (SecurityException e) { alive = false; }
-            catch (Exception ignored) { alive = true; }
-        }
-        boolean on = saved && alive;
-        boolean destDevice = DeviceCalendarLogic.DEVICE.equals(Core.prefs(this).getString(DeviceCalendar.PREF_DEST, DeviceCalendarLogic.GOOGLE));
-        if (on) {
-            String name = DeviceCalendar.savedName(this);
-            markRow(conn, DestIcon.Dest.CALENDAR, "יומן המכשיר", "יומן המכשיר", ok("מחובר ✓", " · " + name), link("נתק", false, v -> disconnectDeviceCalendar()));
-            markRow(conn, DestIcon.Dest.CALENDAR, "יומן המכשיר", "יומן", null, link(name + " ▾", false, v -> pickDeviceCalendar()));
-        } else if (saved) {
-            markRow(conn, DestIcon.Dest.CALENDAR, "יומן המכשיר", "יומן המכשיר", plain("היומן שנבחר לא זמין"), link("נתק", false, v -> disconnectDeviceCalendar()));
-            markRow(conn, DestIcon.Dest.CALENDAR, "יומן המכשיר", "יומן", null, link("בחרו ▾", false, v -> pickDeviceCalendar()));
+        if (DeviceCalendar.connected(this)) {
+            markRow(conn, DestIcon.Dest.CALENDAR, "יומן המכשיר", "יומן המכשיר", ok("מחובר ✓", " · יומני הטלפון מופיעים ב״יומנים״"), link("נתק", false, v -> disconnectDeviceCalendar()));
         } else if (blocked) {
             markRow(conn, DestIcon.Dest.CALENDAR, "יומן המכשיר", "יומן המכשיר", plain("נחסם – אפשר לאשר בהגדרות המערכת"), pill("אשר", v -> {
                 Toast.makeText(this, "הרשאות ← יומן ← אפשר", Toast.LENGTH_LONG).show(); openAppInfo();
@@ -241,17 +231,10 @@ public class MainActivity extends Activity {
         } else {
             markRow(conn, DestIcon.Dest.CALENDAR, "יומן המכשיר", "יומן המכשיר", plain("לשמירה ביומן שבטלפון"), pill("חבר", v -> connectDeviceCalendar()));
         }
-        if (on || destDevice) {
-            String cur = destDevice ? "יומן המכשיר" : "Google יומן";
-            String sub = destDevice
-                ? (on ? "פגישות נשמרות ביומן המכשיר" : "אין יומן זמין – בחרו יומן או חזרו ל-Google")
-                : "פגישות נשמרות ב-Google";
-            markRow(conn, DestIcon.Dest.CALENDAR, "יעד ליומן", "יעד לפגישות", plain(sub), link(cur + " ▾", false, v -> pickDestination(on)));
-        }
     }
 
     private void connectDeviceCalendar() {
-        if (DeviceCalendar.hasPermission(this)) { pickDeviceCalendar(); return; }
+        if (DeviceCalendar.hasPermission(this)) { deviceCalendarConnected(); return; }
         if (isBlocked(this, Manifest.permission.READ_CALENDAR) || isBlocked(this, Manifest.permission.WRITE_CALENDAR)) {
             Toast.makeText(this, "הרשאות ← יומן ← אפשר", Toast.LENGTH_LONG).show();
             openAppInfo();
@@ -264,59 +247,20 @@ public class MainActivity extends Activity {
             .setNegativeButton("ביטול", null).show());
     }
 
-    private void pickDeviceCalendar() {
-        java.util.List<DeviceCalendar.Cal> cals;
-        try { cals = DeviceCalendar.listWritable(this); }
-        catch (SecurityException e) {
-            Toast.makeText(this, DeviceCalendar.ERR_PERMISSION, Toast.LENGTH_LONG).show(); return;
-        } catch (Exception e) {
-            Toast.makeText(this, "לא ניתן לקרוא את יומני הטלפון", Toast.LENGTH_LONG).show(); return;
-        }
-        if (cals.isEmpty()) {
-            Toast.makeText(this, "לא נמצא יומן שאפשר לכתוב אליו בטלפון.", Toast.LENGTH_LONG).show();
-            render(); return;
-        }
-        String[] labels = new String[cals.size()];
-        long current = Core.prefs(this).getLong(DeviceCalendar.PREF_ID, -1L);
-        int sel = -1;
-        for (int i = 0; i < cals.size(); i++) {
-            labels[i] = cals.get(i).label;
-            if (cals.get(i).id == current) sel = i;
-        }
-        final java.util.List<DeviceCalendar.Cal> choices = cals;
-        boolean first = !Core.prefs(this).getBoolean(DeviceCalendar.PREF_ON, false);
-        rtl(new AlertDialog.Builder(this).setTitle("בחרו יומן")
-            .setSingleChoiceItems(labels, sel, (d, i) -> {
-                DeviceCalendar.Cal cal = choices.get(i);
-                Core.prefs(this).edit()
-                    .putLong(DeviceCalendar.PREF_ID, cal.id)
-                    .putString(DeviceCalendar.PREF_NAME, cal.label)
-                    .putBoolean(DeviceCalendar.PREF_ON, true).apply();
-                Toast.makeText(this, first
-                    ? "חוברו ליומן המכשיר. פגישות יישמרו ב-Google עד שתשנו את יעד הפגישות."
-                    : "היומן עודכן", Toast.LENGTH_LONG).show();
-                d.dismiss(); render();
-            }).setNegativeButton("ביטול", null).show());
+    /** Permission is there: the phone calendars join «יומנים». Without Google the list opens at once, to choose the default phone calendar. */
+    private void deviceCalendarConnected() {
+        Core.prefs(this).edit().putBoolean(DeviceCalendar.PREF_ON, true).apply();
+        render();
+        if (Core.prefs(this).getString("email", null) == null) { openCalendars(); return; }
+        Toast.makeText(this, "יומן המכשיר חובר. יומני הטלפון מופיעים עכשיו ב״יומנים״.", Toast.LENGTH_LONG).show();
     }
 
-    private void pickDestination(boolean deviceReady) {
-        String[] items = deviceReady ? new String[]{"Google יומן", "יומן המכשיר"} : new String[]{"Google יומן"};
-        String dest = Core.prefs(this).getString(DeviceCalendar.PREF_DEST, DeviceCalendarLogic.GOOGLE);
-        int cur = deviceReady && DeviceCalendarLogic.DEVICE.equals(dest) ? 1 : 0;
-        rtl(new AlertDialog.Builder(this).setTitle("יעד לפגישות")
-            .setSingleChoiceItems(items, cur, (d, i) -> {
-                Core.prefs(this).edit().putString(DeviceCalendar.PREF_DEST,
-                    i == 1 ? DeviceCalendarLogic.DEVICE : DeviceCalendarLogic.GOOGLE).apply();
-                d.dismiss(); render();
-            }).setNegativeButton("ביטול", null).show());
-    }
-
+    /** Disconnect: phone calendars leave «יומנים»; a phone default goes back to Google «ראשי»; queued items go to Google. Picks are kept. */
     private void disconnectDeviceCalendar() {
-        Core.prefs(this).edit()
-            .remove(DeviceCalendar.PREF_ID).remove(DeviceCalendar.PREF_NAME)
-            .putBoolean(DeviceCalendar.PREF_ON, false)
-            .putString(DeviceCalendar.PREF_DEST, DeviceCalendarLogic.destinationAfterDisconnect()).apply();
-        Toast.makeText(this, "נותקתם מיומן המכשיר. פגישות יישמרו ב-Google יומן.", Toast.LENGTH_LONG).show();
+        boolean hadPhoneDefault = GCalLogic.isDevice(GCalStore.defaultId(this));
+        Core.prefs(this).edit().putBoolean(DeviceCalendar.PREF_ON, false).apply();
+        if (hadPhoneDefault) GCalStore.defaultToPrimary(this);
+        Toast.makeText(this, GCalLogic.disconnectNotice(hadPhoneDefault), Toast.LENGTH_LONG).show();
         render();
     }
 
@@ -345,6 +289,7 @@ public class MainActivity extends Activity {
      * never at app start or while recording. Any failure leaves everything as it was (meetings keep going to the primary calendar).
      */
     private void openCalendars() {
+        if (Core.prefs(this).getString("email", null) == null) { openPhoneCalendars(); return; } // no Google: phone calendars only
         com.google.android.gms.auth.api.identity.Identity.getAuthorizationClient(this).authorize(Core.authRequestWithList())
             .addOnSuccessListener(res -> {
                 if (res.hasResolution()) {
@@ -353,6 +298,24 @@ public class MainActivity extends Activity {
                 } else loadCalendars(res.getAccessToken());
             })
             .addOnFailureListener(e -> calendarsUnavailable());
+    }
+
+    /** «יומנים» without a Google account: only the phone calendars (nothing is fetched, no Google scope is asked). */
+    private void openPhoneCalendars() {
+        java.util.List<GCalLogic.Cal> phone = new java.util.ArrayList<>();
+        try {
+            GCalStore.PhoneCals pc = GCalStore.readPhone(this);
+            GCalStore.saveDeviceList(this, pc.pickable);
+            phone.addAll(pc.pickable);
+        } catch (Exception e) {
+            Toast.makeText(this, "לא ניתן לקרוא את יומני הטלפון", Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (phone.isEmpty()) {
+            Toast.makeText(this, "לא נמצא יומן שאפשר לכתוב אליו בטלפון.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        showCalendarsDialog(phone, new java.util.ArrayList<>(), true);
     }
 
     private void loadCalendars(String token) {
@@ -365,7 +328,7 @@ public class MainActivity extends Activity {
                 // phone calendars join the same list; same-Google-account ones are shown grey and never written
                 java.util.List<GCalLogic.Cal> merged = new java.util.ArrayList<>(list);
                 java.util.List<String> sameAsGoogle = new java.util.ArrayList<>();
-                boolean phoneOk = DeviceCalendar.hasPermission(this);
+                boolean phoneOk = DeviceCalendar.connected(this);
                 if (phoneOk) {
                     try {
                         GCalStore.PhoneCals pc = GCalStore.readPhone(this);
@@ -389,11 +352,11 @@ public class MainActivity extends Activity {
         final java.util.Set<String> checked = new java.util.HashSet<>();
         final String[] def = {GCalLogic.PRIMARY};
         if (Core.prefs(this).getBoolean(GCalStore.P_ON, false)) { checked.addAll(GCalStore.checked(this)); def[0] = GCalStore.defaultId(this); }
-        boolean defKnown = false;
-        for (GCalLogic.Cal c : fresh) if (c.id.equals(def[0])) defKnown = true;
-        if (!defKnown) def[0] = GCalLogic.PRIMARY;
+        def[0] = GCalLogic.initialDefault(fresh, def[0]);   // phone-only list (no Google): the first phone calendar
         checked.add(def[0]);
-        if (checked.size() == 1) checked.add(GCalLogic.PRIMARY);
+        if (checked.size() == 1 && GCalLogic.hasPrimary(fresh)) checked.add(GCalLogic.PRIMARY);
+        final boolean googleList = GCalLogic.hasPrimary(fresh);
+        if (!googleList && (!Core.prefs(this).getBoolean(GCalStore.P_ON, false) || !def[0].equals(GCalStore.defaultId(this)))) GCalStore.saveChoice(this, checked, def[0], aliases); // phone-only: the default is saved at once
 
         final LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL); box.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
@@ -468,16 +431,15 @@ public class MainActivity extends Activity {
             }
         };
         redraw[0].run();
-        rtl(new AlertDialog.Builder(this).setTitle("יומנים")
+        AlertDialog.Builder dlg = new AlertDialog.Builder(this).setTitle("יומנים")
             .setView(sv)
-            .setPositiveButton("סגור", null)
-            .setNeutralButton("חזרה ליומן הראשי", (d, w) -> {
+            .setPositiveButton("סגור", null);
+        if (googleList) dlg.setNeutralButton("חזרה ליומן הראשי", (d, w) -> {
                 GCalStore.resetToPrimary(this);
                 Toast.makeText(this, "חזרנו ליומן הראשי. הפגישות נכתבות ליומן הראשי בלבד.", Toast.LENGTH_LONG).show();
                 render();
-            })
-            .setOnDismissListener(d -> render())
-            .show());
+            });
+        rtl(dlg.setOnDismissListener(d -> render()).show());
     }
 
     /** Row text in «יומנים»: Google rows as before; phone rows say «בטלפון» and keep the account visible. */
@@ -549,7 +511,7 @@ public class MainActivity extends Activity {
     private void signOut() {
         reportGoogleDisconnect(BabiTk.hasToken(this));
         Core.prefs(this).edit().remove("email").remove("tok").apply();
-        GCalStore.resetToPrimary(this); // another account has other calendars
+        GCalStore.keepPhoneOnly(this); // another account has other Google calendars; the phone-calendar picks stay
         revokeGoogle();
         render();
         Toast.makeText(this, "התנתקת מ-Google – הגישה ליומן מבוטלת", Toast.LENGTH_SHORT).show();
@@ -605,7 +567,7 @@ public class MainActivity extends Activity {
         if (req == REQ_CALENDAR) {
             for (int i = 0; i < p.length; i++)
                 noteResult(this, p[i], i < g.length && g[i] == PackageManager.PERMISSION_GRANTED);
-            if (DeviceCalendar.hasPermission(this)) pickDeviceCalendar();
+            if (DeviceCalendar.hasPermission(this)) deviceCalendarConnected();
             else render();
             return;
         }
@@ -727,7 +689,7 @@ public class MainActivity extends Activity {
     static final String PRIVACY_HE =
         "• הדיבור מתומלל ע\"י שירות זיהוי הדיבור של הטלפון, והפענוח (פגישה/משימה/הערה, תאריך, שעה, מקום) נעשה בטלפון עצמו. האייקון «BabiSnap» פותח את ההגדרות. «BabiSnap הקלטה» וכפתור הצד ועוזר דיגיטלי מתחילים את אותה הקלטה. גלגל השיניים פותח הגדרות בלי הקלטה חדשה. אין איסוף קול נוסף ואין שמירת תוכן המסך.\n\n" +
         "• פגישות נשמרות ישירות ביומן Google שלך, דרך החשבון שחיברת. BabiSnap לא שומר סיסמה או טוקן של Google.\n\n" +
-        "• אם בחרתם יעד \"יומן המכשיר\", הפגישה נכתבת ליומן שבטלפון בלבד. BabiSnap לא שולח את האירוע לשרת. אם היומן מסונכרן באפליקציה אחרת, הסנכרון הוא שלה. מוזמנים נכתבים לאירוע בטלפון, וההזמנה במייל נשלחת על ידי האפליקציה שמסנכרנת את היומן (למשל Outlook), לא על ידי BabiSnap.\n\n" +
+        "• אם חיברתם את \"יומן המכשיר\" ובחרתם יומן מהטלפון ברשימת \"יומנים\" (כברירת מחדל או בדיבור), הפגישה נכתבת ליומן שבטלפון בלבד. BabiSnap לא שולח את האירוע לשרת. אם היומן מסונכרן באפליקציה אחרת, הסנכרון הוא שלה. מוזמנים נכתבים לאירוע בטלפון, וההזמנה במייל נשלחת על ידי האפליקציה שמסנכרנת את היומן (למשל Outlook), לא על ידי BabiSnap.\n\n" +
         "• משימות והערות נשלחות רק ללוח \"מחברת\" ב-BabiTk שלך. מפתח החיבור נשמר מוצפן בטלפון.\n\n" +
         "• אנשי קשר נקראים בטלפון בלבד ולא נשלחים לשום מקום (אימייל מוזמן עובר ל-Google רק אם ביקשת לשלוח הזמנה, ומספר נמען נפתח בוואטסאפ רק אם ביקשת).\n\n" +
         "• שליחה לוואטסאפ פועלת כברירת מחדל ואפשר לכבות אותה בהגדרות. כשהיא דלוקה ואומרים «וואטסאפ», השם נבדק מול אנשי הקשר בטלפון ונפתחת שיחה פרטית עם הטקסט מוכן. לקבוצה נפתח השיתוף של וואטסאפ ובוחרים את הקבוצה שם. השליחה רק בלחיצה שלך. אין רשימת כינויים ואין שרת.\n\n" +

@@ -431,11 +431,14 @@ public final class CalQueue {
                 List<String> guests = new ArrayList<>();
                 JSONArray ea = item.optJSONArray("emails");
                 for (int i = 0; ea != null && i < ea.length(); i++) if (!ea.optString(i).isEmpty()) guests.add(ea.optString(i));
-                if (CalQueueLogic.waitForPicker(item.optBoolean("attendeesReady", true), item.optLong("queuedAt", 0L), System.currentTimeMillis())) {
+                // «יומן המכשיר» disconnected after this item was queued: it goes to Google instead (below), written once
+                boolean disconnected = !Core.prefs(c).getBoolean(DeviceCalendar.PREF_ON, false);
+                if (!disconnected && CalQueueLogic.waitForPicker(item.optBoolean("attendeesReady", true), item.optLong("queuedAt", 0L), System.currentTimeMillis())) {
                     note(c, "אין");
                     return Result.success();   // the contact picker is still open: setAttendees() runs this item again with the final guests
                 }
-                DeviceCalendar.Saved saved = GCalLogic.isDevice(calId)
+                DeviceCalendar.Saved saved = disconnected ? new DeviceCalendar.Saved(DeviceCalendar.ERR_UNAVAILABLE, false)
+                    : GCalLogic.isDevice(calId)
                     ? DeviceCalendar.insertInto(c, GCalLogic.deviceProviderId(calId), p, item.optString("spoken"), id, guests)
                     : DeviceCalendar.insert(c, p, item.optString("spoken"), id, guests);
                 String err = saved.error;
@@ -452,7 +455,7 @@ public final class CalQueue {
                 if (GCalLogic.deviceShouldFallBack(calId, err)) {
                     // named phone calendar gone / no permission: write to Google primary once, tell the user, never lose the meeting
                     String label = item.optString("calendarLabel", "");
-                    GCalStore.forget(c, calId);
+                    if (!disconnected && GCalLogic.isDevice(calId)) GCalStore.forget(c, calId); // a disconnect keeps the user's picks; a vanished calendar is forgotten
                     update(c, id, o -> CalQueueLogic.toGoogleFallback(o, label));
                     String msg = GCalLogic.deviceFallbackMessage(label);
                     note(c, msg);
