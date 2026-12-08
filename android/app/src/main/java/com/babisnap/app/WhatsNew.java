@@ -78,6 +78,11 @@ final class WhatsNew {
         "כשאין אינטרנט בזמן הקלטה, מופיעה עכשיו הודעה ברורה עם כפתור «נסה שוב», במקום החלון של Google."
     };
 
+    /** Release notes for v2.56. Keyed in {@link #NOTES} as {@code "2.56"}. */
+    static final String[] NOTES_2_56 = {
+        "רשימת ״יומנים״ אחת ליומני Google וליומנים שבטלפון: נותנים לכל יומן שם לדיבור, למשל ״משכ\"ל״, ובוחרים ברירת מחדל אחת. כל פגישה נכתבת פעם אחת בלבד."
+    };
+
     /**
      * Ordered registry of versions that have notes, oldest first. This is the single place
      * to edit when a new release should appear in the dialog: add {@code NOTES_X_Y} above
@@ -93,6 +98,7 @@ final class WhatsNew {
         m.put("2.53", NOTES_2_53);
         m.put("2.54", NOTES_2_54);
         m.put("2.55", NOTES_2_55);
+        m.put("2.56", NOTES_2_56);
         NOTES = Collections.unmodifiableMap(m);
     }
 
