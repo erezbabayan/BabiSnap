@@ -83,6 +83,12 @@ final class WhatsNew {
         "רשימת ״יומנים״ אחת ליומני Google וליומנים שבטלפון: נותנים לכל יומן שם לדיבור, למשל ״משכ\"ל״, ובוחרים ברירת מחדל אחת. כל פגישה נכתבת פעם אחת בלבד."
     };
 
+    /** Release notes for v2.57. Keyed in {@link #NOTES} as {@code "2.57"}. */
+    static final String[] NOTES_2_57 = {
+        "זימון מוזמנים עובד עכשיו מכל יומן בטלפון, גם מיומן העבודה (Outlook).",
+        "האפליקציה מבינה כל ניסוח של זימון: תזמן, תזמין, שלח זימון ועוד."
+    };
+
     /**
      * Ordered registry of versions that have notes, oldest first. This is the single place
      * to edit when a new release should appear in the dialog: add {@code NOTES_X_Y} above
@@ -99,6 +105,7 @@ final class WhatsNew {
         m.put("2.54", NOTES_2_54);
         m.put("2.55", NOTES_2_55);
         m.put("2.56", NOTES_2_56);
+        m.put("2.57", NOTES_2_57);
         NOTES = Collections.unmodifiableMap(m);
     }
 
