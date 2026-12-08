@@ -109,8 +109,18 @@ public class WhatsNewTest {
         assertEquals(List.of("2.57"), versions(WhatsNew.sections("2.56", "2.57", true)));
     }
 
+    @Test public void notesFor258MatchApprovedText() {
+        String[] n = WhatsNew.notesFor("2.58");
+        assertArrayEquals(new String[]{
+            "ההגדרות פשוטות יותר: ״יומן המכשיר״ נמצא עכשיו מתחת ל״יומן Google״, והשורות הכפולות ״יומן״ ו״יעד לפגישות״ הוסרו. כל היומנים וברירת המחדל נבחרים ברשימת ״יומנים״ אחת, וכרטיס הפגישה מציין את שם היומן שאליו היא נרשמת."
+        }, n);
+        assertArrayEquals(n, WhatsNew.notesFor("v2.58"));
+        assertSame(WhatsNew.NOTES_2_58, n);
+        assertEquals(List.of("2.58"), versions(WhatsNew.sections("2.57", "2.58", true)));
+    }
+
     @Test public void versionWithoutNotesShowsNothing() {
-        assertEquals(0, WhatsNew.notesFor("2.58").length);
+        assertEquals(0, WhatsNew.notesFor("2.59").length);
         assertEquals(0, WhatsNew.notesFor("2.49").length);
         assertEquals(0, WhatsNew.notesFor("").length);
         assertEquals(0, WhatsNew.notesFor(null).length);
@@ -213,7 +223,7 @@ public class WhatsNewTest {
         assertEquals(WhatsNew.Action.SHOW, WhatsNew.decide(63, 64, "2.50", "2.51", true));
         assertEquals(WhatsNew.Action.SHOW, WhatsNew.decide(60, 63, "2.49", "2.50", false)); // upgrade flag unused when pref exists
         // Current name has no notes of its own, but a skipped version in between does.
-        assertEquals(WhatsNew.Action.SHOW, WhatsNew.decide(63, 70, "2.50", "2.58", true));
+        assertEquals(WhatsNew.Action.SHOW, WhatsNew.decide(63, 70, "2.50", "2.59", true));
     }
 
     @Test public void downgradeStoresSilently() {
