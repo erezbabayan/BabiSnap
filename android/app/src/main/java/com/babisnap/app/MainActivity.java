@@ -273,8 +273,10 @@ public class MainActivity extends Activity {
         TextView info = link("ⓘ", false, v -> showCalendarsInfo());
         info.setContentDescription("הסבר על יומנים");
         act.addView(info);
-        act.addView(link(txt + " ▾", false, v -> openCalendars()));
-        markRow(conn, DestIcon.Dest.CALENDAR, "יומנים", "יומנים", null, act);
+        TextView summary = link(txt + " ▾", false, v -> openCalendars());
+        summary.setMaxLines(1); summary.setEllipsize(android.text.TextUtils.TruncateAt.START); // keep the «▾» if it has to shorten
+        act.addView(summary, new LinearLayout.LayoutParams(0, -2, 1f));
+        markRow(conn, DestIcon.Dest.CALENDAR, "יומנים", "יומנים", null, act, true);
     }
 
     /** «ⓘ» next to «יומנים»: a short explanation, hidden until tapped. */
@@ -789,11 +791,20 @@ public class MainActivity extends Activity {
     /** Generic glyph in the route colors. Not a third-party logo. 24dp art, 48dp row. */
     /** Settings row with the shared destination tile (same icon as the cards). */
     private void markRow(LinearLayout card, DestIcon.Dest dest, String description, String title, CharSequence sub, View action) {
+        markRow(card, dest, description, title, sub, action, false);
+    }
+
+    /**
+     * {@code keepTitleWidth}: the title keeps its own width and the action side gives way (and ellipsizes) when the row is too
+     * narrow, e.g. large system font. Used by «יומנים», whose action is two buttons (ⓘ + «ראשי ▾»).
+     */
+    private void markRow(LinearLayout card, DestIcon.Dest dest, String description, String title, CharSequence sub, View action,
+                         boolean keepTitleWidth) {
         ImageView iv = new ImageView(this);
         iv.setImageResource(DestIcon.tile(dest));
         iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
         iv.setContentDescription(description);
-        finishRow(card, iv, title, sub, action);
+        finishRow(card, iv, title, sub, action, keepTitleWidth);
     }
 
     private void row(LinearLayout card, String icon, boolean yellow, String title, CharSequence sub, View action) {
@@ -803,6 +814,10 @@ public class MainActivity extends Activity {
     }
 
     private void finishRow(LinearLayout card, View icon, String title, CharSequence sub, View action) {
+        finishRow(card, icon, title, sub, action, false);
+    }
+
+    private void finishRow(LinearLayout card, View icon, String title, CharSequence sub, View action, boolean keepTitleWidth) {
         if (card.getChildCount() > 0) {
             View div = new View(this); div.setBackgroundColor(DIVIDER); card.addView(div, new LinearLayout.LayoutParams(-1, 1));
         }
@@ -812,13 +827,25 @@ public class MainActivity extends Activity {
         r.addView(icon, ilp);
         LinearLayout tx = new LinearLayout(this); tx.setOrientation(LinearLayout.VERTICAL);
         TextView t = new TextView(this); t.setText(title); t.setTextSize(15.5f); t.setTextColor(0xFF1D1B26);
-        t.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START); tx.addView(t);
+        t.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
+        if (keepTitleWidth) { t.setMaxLines(1); t.setEllipsize(android.text.TextUtils.TruncateAt.END); } // safety net: never break «יומנים» mid-word
+        tx.addView(t, new LinearLayout.LayoutParams(keepTitleWidth ? -2 : -1, -2));
         if (sub != null) {
             TextView s = new TextView(this); s.setText(sub); s.setTextSize(12.5f); s.setTextColor(MUTED); s.setSingleLine(true);
             s.setEllipsize(android.text.TextUtils.TruncateAt.END); s.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START); tx.addView(s);
         }
-        r.addView(tx, new LinearLayout.LayoutParams(0, -2, 1f));
-        if (action != null) {
+        r.addView(tx, keepTitleWidth ? new LinearLayout.LayoutParams(-2, -2) : new LinearLayout.LayoutParams(0, -2, 1f));
+        if (action != null && keepTitleWidth) {
+            // Tail takes the rest of the row: [spacer (weight 1)][action]. With room, the spacer keeps the action at the far (left)
+            // edge, exactly as before. Too narrow: the spacer collapses first, then the action shrinks and its text ellipsizes.
+            LinearLayout tail = new LinearLayout(this);
+            tail.setOrientation(LinearLayout.HORIZONTAL); tail.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+            tail.setGravity(Gravity.CENTER_VERTICAL);
+            tail.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
+            tail.addView(action, new LinearLayout.LayoutParams(-2, -2));
+            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, -2, 1f); tlp.setMarginStart(dp(8));
+            r.addView(tail, tlp);
+        } else if (action != null) {
             LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(-2, -2); alp.setMarginStart(dp(8));
             r.addView(action, alp);
         }
