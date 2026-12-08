@@ -37,8 +37,8 @@ android {
         applicationId = 'com.babisnap.app'
         minSdk = 26
         targetSdk = 34
-        versionCode = 70
-        versionName = '2.57'
+        versionCode = 71
+        versionName = '2.58'
         // WhatsApp is on by default for a fresh install (approved 24.11). A saved toggle always wins.
         buildConfigField "boolean", "WHATSAPP_DEFAULT_ON", "true"
         manifestPlaceholders = [pairScheme: "babisnap"]
