@@ -45,14 +45,12 @@ final class InviteFlow {
     static boolean settingOffHint(List<String> invite, boolean settingOn) { return !settingOn && invite != null && !invite.isEmpty(); }
 
     /**
-     * Device-calendar inserts do not email guests (that stays on Google Calendar sendUpdates).
-     * Null when this recording is not going to the device calendar, or nobody was invited.
+     * Whether the contacts of the invite names are looked up. The destination calendar does NOT matter any more: a phone calendar
+     * (Outlook / Exchange / Google synced to the phone) gets the same guests as Attendees rows and its sync adapter sends the invitation,
+     * and the names are already resolved if the user then switches the card to another calendar.
      */
-    static final String DEVICE_NO_EMAIL =
-        "זימון במייל נשלח רק מיומן Google. האירוע נשמר ביומן המכשיר בלי מוזמנים.";
-    static String deviceInviteNote(boolean deviceDestination, List<String> invite) {
-        if (!deviceDestination || invite == null || invite.isEmpty()) return null;
-        return DEVICE_NO_EMAIL;
+    static boolean shouldResolve(List<String> invite, boolean settingOn, boolean meeting, boolean toPhoneCalendar) {
+        return wanted(invite, settingOn, meeting);
     }
 
     /** Several matches for any name -> countdown stops, meeting is saved now, pickers are shown one after another. */

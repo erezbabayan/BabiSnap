@@ -60,7 +60,13 @@ public final class Classifier {
     /** A phrase that opens with a meeting or event word (also ו/ה/ל-prefixed) is a calendar event. */
     static final Pattern STARTS_MEETING = Pattern.compile("^ו?[הל]?(?:פגישה|פגישת|פגישות|ישיבה|ישיבת|מפגש|זימון|ראיון|כנס|תור|סטנדאפ|ספרינט|זום|שיחת זום|שיחת וידאו|שיחה|אירוע|קביעה עם|אסיפה|אסיפת|מילואים|חתונה|חוג|ארוחה|ארוחת|מסיבה|יום הולדת)(?:\\s|$)");
     /** "תזמין את תמר לפגישה מחר" is a meeting with an invite (stage 2), not a "תזמין" (order) task. */
-    static final Pattern INVITE_TO_MEETING = Pattern.compile("^ו?(?:תזמין|תזמיני|תזמינו|הזמן|הזמיני|הזמינו|לזמן|תזמן|תזמני|תזמנו|זמן|זמני)\\s+(?:גם\\s+)?את\\s.*(?:^|\\s)ל?(?:פגישה|פגישת|ישיבה|ישיבת|מפגש)(?:\\s|$)");
+    static final Pattern INVITE_TO_MEETING = Pattern.compile("^ו?(?:"
+        + "(?:תזמין|תזמיני|תזמינו|הזמן|הזמיני|הזמינו|להזמין|לזמן|תזמן|תזמני|תזמנו|זמן|זמני)\\s+(?:גם\\s+)?את\\s.*(?:^|\\s)ל?(?:פגישה|פגישת|ישיבה|ישיבת|מפגש)(?:\\s|$)"
+        // v2.57: "תזמן לתמרי פגישה מחר" (a name with ל; not "תזמן לי פגישה" / "תזמן לפגישה")
+        + "|(?:תזמן|תזמני|תזמנו|לזמן|זמן|זמני|זמנו)\\s+ל-?(?!(?:י|נו|ה|ו)(?:\\s|$)|פגישה|ישיבה|מפגש|פגישת|ישיבת|שעה|מחר|יום)[א-תA-Za-z]\\S*\\s.*(?:^|\\s)ל?(?:פגישה|פגישת|ישיבה|ישיבת|מפגש)(?:\\s|$)"
+        // v2.57: "תוסיף את תמרי כמוזמנת ..." / "הוסף את דני למוזמנים"
+        + "|(?:תוסיף|תוסיפי|תוסיפו|הוסף|הוסיפי|להוסיף)\\s+(?:גם\\s+)?את\\s.*(?:^|\\s)(?:כמוזמן|כמוזמנת|כמוזמנים|כמוזמנות|למוזמנים)(?:\\s|$)"
+        + ")");
     /** "יומן" family (any variation, with ו/ב/ל/ה/מ prefixes) = calendar destination; stripped from the title. */
     static final Pattern CALENDAR = Pattern.compile("(^|\\s)(?:ו?[בלהמ]?(?:יומן|יומנים|יומני|יומנך|יומנו|היומן|לוח שנה|לוח השנה|קלנדר|קלנדאר|גוגל קלנדר|יומן גוגל)|calendar|google calendar):?(?=\\s|$|[,.;!?])", Pattern.CASE_INSENSITIVE);
     /**
@@ -143,9 +149,11 @@ public final class Classifier {
             if (c.isEmpty()) return new Result(Kind.MEETING, t);
             // leftover command word + connector ש ("תרשום שהרכב")
             String afterCmd = strip(c, new String[]{"תוסיף","תוסיפי","הוסף","הוסיפי","תקבע","תקבעי","קבע","קבעי","תרשום","תרשמי","רשום","רשמי","שים","תשים","תשימי","תכניס","תכניסי","הכנס","תיצור","תיצרי","צור","צרי","תזמן","תזמני","תזכיר לי","תזכירי לי","לרשום","להוסיף","להכניס","לשים","לקבוע"});
-            if (afterCmd != null) c = afterCmd;
+            if (afterCmd != null && !INVITE_TO_MEETING.matcher(c).find()) c = afterCmd;
             return new Result(Kind.MEETING, stripConnectorShin(c));
         }
+        // v2.57: a leading invite verb ("תזמן את תמרי לפגישה") is not the routing word «תזמן»: keep the whole phrase for the parser
+        if (INVITE_TO_MEETING.matcher(t).find()) return new Result(Kind.MEETING, t);
         if ((s = strip(t, MEETING_PREFIX)) != null) return new Result(Kind.MEETING, stripConnectorShin(s));
         if ((s = strip(t, TASK_PREFIX)) != null) {
             // "תזכיר לי פגישה עם אורי" — remainder that IS a meeting stays a meeting.

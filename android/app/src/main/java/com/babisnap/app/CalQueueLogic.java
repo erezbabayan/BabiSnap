@@ -77,6 +77,32 @@ public final class CalQueueLogic {
         return "פגישה · יירשם ביומן " + n;
     }
 
+    /** A picker (several contacts fit a name) is open for at most this long; a phone-calendar item waits for it before it is written. */
+    public static final long PICKER_WAIT_MS = 2 * 60 * 1000L;
+
+    /**
+     * Phone-calendar item whose guests are not final yet (contact picker still open): the worker waits, so the event is written once, with its
+     * guests. After {@link #PICKER_WAIT_MS} (app killed mid-picker) it is written with whatever guests it has — the meeting is never lost.
+     */
+    static boolean waitForPicker(boolean attendeesReady, long queuedAt, long now) {
+        if (attendeesReady) return false;
+        return queuedAt > 0 && now - queuedAt < PICKER_WAIT_MS;
+    }
+
+    /**
+     * The phone calendar is gone / not allowed: the item becomes a Google one. Everything else stays — above all {@code emails}, so the
+     * guests are invited through the Google attendees path (sendUpdates=all) instead of being lost.
+     */
+    static void toGoogleFallback(org.json.JSONObject item, String label) throws org.json.JSONException {
+        item.put("route", ROUTE_GOOGLE);
+        item.remove("calendarId");
+        item.put("fellBackFrom", label == null ? "" : label);
+    }
+
+    /** Short soft notice: the meeting is in the phone calendar, the guests could not be attached (nobody was invited by mail). */
+    public static final String NOTIF_TITLE_GUESTS = "הפגישה נשמרה, בלי מוזמנים";
+    public static final String NOTIF_BODY_GUESTS = "היומן לא קיבל את המוזמנים. הפגישה נרשמה ביומן – אפשר להוסיף אותם שם ידנית.";
+
     public static final String ENQUEUED_TOAST = "נשמר · נשלח ליומן";
     public static final String NOTIF_CHANNEL = "babisnap_calendar";
     public static final String NOTIF_TITLE_FAIL = "פגישה לא נשמרה ביומן";

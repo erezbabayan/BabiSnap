@@ -309,16 +309,23 @@ function extractMeetingPlace_(s) {
 var INV_VERB_RE_ = /^ו?(?:תזמין|תזמיני|תזמינו|להזמין|הזמן|הזמיני|הזמינו|לזמן|תזמן|תזמני|תזמנו|זמן|זמני|זמנו)$/;
 // "לזמן תמר" (schedule-family verbs) may skip "את"; "להזמין שולחן" may not
 var INV_NOAT_RE_ = /^ו?(?:לזמן|תזמן|תזמני|תזמנו|זמני|זמנו)$/;
-var SEND_VERB_RE_ = /^ו?(?:תשלח|תשלחי|תשלחו|שלח|שלחי|לשלוח|שליחת)$/;
+// v2.57: "תזמן לתמרי" (a name with ל after a schedule-family verb)
+var INV_LAMED_VERB_RE_ = /^ו?(?:לזמן|תזמן|תזמני|תזמנו|זמן|זמני|זמנו)$/;
+var SEND_VERB_RE_ = /^ו?(?:תשלח|תשלחי|תשלחו|שלח|שלחי|שלחו|לשלוח|שליחת)$/;
 var INV_NOUN_RE_ = /^ה?(?:זימון|הזמנה|זימונים|הזמנות)$/;
 // "ותוסיף את דני לזימון": add-verbs count only when the phrase ends in "לזימון"/"להזמנה"
 var INV_ADD_RE_ = /^ו?(?:תוסיף|תוסיפי|תוסיפו|הוסף|הוסיפי|להוסיף)$/;
 var INV_TO_NOUN_RE_ = /^ל(?:זימון|הזמנה)$/;
+// v2.57: the word that closes an add-phrase: "ותוסיף את תמרי כמוזמנת", "הוסף את דני למוזמנים", "תוסיף את דני לפגישה"
+var INV_ADD_END_ = /^(?:ל(?:זימון|הזמנה|מוזמנים|מוזמנות|פגישה|ישיבה|מפגש)|כ(?:מוזמן|מוזמנת|מוזמנים|מוזמנות|משתתף|משתתפת|משתתפים|משתתפות|אורח|אורחת))$/;
+// "תזמן תזכורת" / "תזמן את הפגישה" / "תזמן את זה": the verb means "schedule", the object is not a person
+var INV_NONPERSON_ = /^(?:ה?(?:תזכורת|תזכורות|משימה|משימות|הערה|הערות|שיחה|שיחות|ארוחה|ארוחת|אירוע|אירועים|טיפול|תור|תורים|פעילות|טיסה|נסיעה|הרצאה|אימון|שיעור|ביקור|בדיקה|חופשה|יום|שעה|זמן|דבר|כל|הכל|הכול)|זה|זאת|את|גם|כך|משהו)$/;
+function invNonPerson_(w) { return INV_NONPERSON_.test(String(w || '').replace(/^ו/, '')); }
 var INV_PRON_RE_ = /^(?:לה|לו|להם|להן)$/;
 var INV_OBJ_RE_ = /^(?:אותה|אותו|אותם|אותן)$/;
 var NAME_STOP_RE_ = /^ו?(?:מחר|מחרתיים|היום|הערב|הבוקר|הלילה|השבוע|יום|שעה|על|לגבי|בנושא|כדי|כי|ש|אצל|עם|של|את|גם|בבקשה|ליד|דרך|אחרי|לפני|עד|מ|מ-|ב|ל|ב-|ל-|זימון|הזמנה|לפגישה|לישיבה|למפגש|אותה|אותו|אותם|אותן|לה|לו|להם|להן|לי|לנו|הזימון|ההזמנה|לזימון|להזמנה|זימונים|הזמנות)$/;
 function nameStop_(w) {
-  if (!w || NAME_STOP_RE_.test(w) || /^[בלמ]?-?\d/.test(w) || w.indexOf(PLACE_MARK_) >= 0) return true;
+  if (!w || NAME_STOP_RE_.test(w) || INV_ADD_END_.test(w) || /^[בלמ]?-?\d/.test(w) || w.indexOf(PLACE_MARK_) >= 0) return true;
   if (!/^[א-תA-Za-z][א-תA-Za-z'"\-]*$/.test(w)) return true;
   if (/^ו?ב/.test(w) && !B_NAMES_[w.replace(/^ו/, '')]) return true;          // "במסעדת", "בשבע" (but "ברק" is a name)
   if (/^ו?ל-?(?:שעה|שעתיים|חצי|רבע|משך|גבי|דבר|ראות|סגור|תאם|פגישה|ישיבה|ארוחת|קפה|כבוד|בדוק|עבור)/.test(w)) return true;
@@ -326,11 +333,15 @@ function nameStop_(w) {
   return PLACE_STOP_[w] === 1 || MEETING_KW_.test(w) || INV_VERB_RE_.test(w) || SEND_VERB_RE_.test(w);
 }
 /** People starting at toks[i]: "תמר", "תמר כהן", "תמר ויוסי", "תמר ואת יוסי", "תמר, יוסי ודני". @return {people:[[words]], end} */
-function readPeople_(toks, i) {
+function readPeople_(toks, i, lamed) {
   var people = [], cur = [];
   while (i < toks.length) {
     var raw = toks[i], w = bare_(raw), punct = w !== raw;
     if (cur.length && (w === 'ואת' || w === 'וגם')) { people.push(cur); cur = []; i++; continue; }
+    // "לתמרי ולדני": after a ל-introduced name, "ולדני" is the name דני
+    if (lamed && cur.length && /^ול-?[א-תA-Za-z]{2,}$/.test(w) && !nameStop_(w.replace(/^ול-?/, '')) && !nameStop_(w)) {
+      people.push(cur); cur = [w.replace(/^ול-?/, '')]; i++; if (punct && raw.slice(-1) !== ',') break; continue;
+    }
     if (cur.length && /^ו[א-ת]{2,}$/.test(w) && !nameStop_(w.slice(1)) && !nameStop_(w)) {
       people.push(cur); cur = [w.slice(1)]; i++; if (punct && raw.slice(-1) !== ',') break; continue;
     }
@@ -349,20 +360,33 @@ function extractInvites_(s) {
     var w = at(i);
     if (INV_VERB_RE_.test(w)) {
       k = i + 1; if (at(k) === 'גם') k++;
-      if (INV_OBJ_RE_.test(at(k))) { backRef = true; k++; }
-      else {
+      if (INV_OBJ_RE_.test(at(k))) {
+        backRef = true; k++;
+        if (at(k) === 'ואת') {                                          // "ותזמין אותה ואת דני"
+          rp = readPeople_(toks, k + 1);
+          if (rp.people.length && !invNonPerson_(rp.people[0][0])) { explicit = explicit.concat(rp.people); k = rp.end; }
+        }
+      } else {
+        var vt = toks, lam = false;
         if (at(k) === 'את') k++;
+        else if (INV_LAMED_VERB_RE_.test(w) && /^ל-?[א-תA-Za-z]/.test(at(k)) && !nameStop_(at(k))) {   // "תזמן לתמרי" (not "תזמן לי" / "תזמן לפגישה")
+          lam = true; vt = toks.slice(); vt[k] = toks[k].replace(/^ל-?/, '');
+        }
         else if (!INV_NOAT_RE_.test(w) || i === 0) continue;   // "להזמין שולחן" / "תזמן פגישה" are not invites
-        rp = readPeople_(toks, k);
+        if (invNonPerson_(bare_(vt[k] || ''))) continue;        // "תזמן תזכורת" / "תזמן את הפגישה" = schedule, not invite
+        rp = readPeople_(vt, k, lam);
         if (!rp.people.length) continue;
         explicit = explicit.concat(rp.people); k = rp.end;
       }
       if (/^(?:לפגישה|לישיבה|למפגש)$/.test(at(k)) && k + 1 >= toks.length) k++;   // trailing "...ותזמין אותה לפגישה"
       cut.push([i, k]); i = k - 1;
-    } else if (INV_ADD_RE_.test(w) && at(i + 1) === 'את') {   // "ותוסיף את דני לזימון"
+    } else if (INV_ADD_RE_.test(w) && at(i + 1) === 'את') {   // "ותוסיף את דני לזימון" / "תוסיף את תמרי כמוזמנת" / "הוסף את דני לפגישה"
+      if (invNonPerson_(at(i + 2))) continue;
       rp = readPeople_(toks, i + 2);
-      if (!rp.people.length || !INV_TO_NOUN_RE_.test(at(rp.end))) continue;
+      if (!rp.people.length || !(INV_TO_NOUN_RE_.test(at(rp.end)) || INV_ADD_END_.test(at(rp.end)))) continue;
       explicit = explicit.concat(rp.people); cut.push([i, rp.end + 1]); i = rp.end;
+    } else if (INV_ADD_RE_.test(w) && INV_OBJ_RE_.test(at(i + 1)) && (INV_TO_NOUN_RE_.test(at(i + 2)) || INV_ADD_END_.test(at(i + 2)))) {
+      backRef = true; cut.push([i, i + 3]); i = i + 2;      // "פגישה עם דני ... והוסף אותו כמוזמן"
     } else if (SEND_VERB_RE_.test(w) || (w === 'עם' && INV_NOUN_RE_.test(at(i + 1)))) {
       k = i + 1;
       var also = false;
@@ -371,7 +395,7 @@ function extractInvites_(s) {
       if (INV_NOUN_RE_.test(at(k)) && at(k + 1) === 'גם') { toks.splice(k + 1, 1); }   // "זימון גם לתמר"
       if (!INV_NOUN_RE_.test(at(k)) && !INV_PRON_RE_.test(at(k)) && /^ל-?[א-תA-Za-z]/.test(at(k)) && w !== 'עם' && !/^ו?שליחת$/.test(w)) {
         var t3 = toks.slice(); t3[k] = toks[k].replace(/^ל-?/, '');
-        rp = readPeople_(t3, k);
+        rp = readPeople_(t3, k, true);
         // "תשלח לתמר זימון" (noun after the name), or "תשלח גם לתמר" (bare "תשלח לתמר" may be a message, so "גם" is required)
         if (rp.people.length && (INV_NOUN_RE_.test(at(rp.end)) || (also && !at(rp.end) && !nameStop_(at(k).replace(/^ל-?/, ''))))) {
           explicit = explicit.concat(rp.people); k = rp.end + (INV_NOUN_RE_.test(at(rp.end)) ? 1 : 0);
@@ -383,10 +407,12 @@ function extractInvites_(s) {
       else if (INV_NOUN_RE_.test(at(k)) && INV_PRON_RE_.test(at(k + 1))) { backRef = true; k += 2; }
       else if (INV_NOUN_RE_.test(at(k)) && /^ל-?[א-תA-Za-z]/.test(at(k + 1))) {
         var t2 = toks.slice(); t2[k + 1] = toks[k + 1].replace(/^ל-?/, '');
-        rp = readPeople_(t2, k + 1);
+        rp = readPeople_(t2, k + 1, true);
         if (!rp.people.length) continue;
         explicit = explicit.concat(rp.people); k = rp.end;
-      } else continue;
+      }
+      else if (INV_NOUN_RE_.test(at(k)) && !at(k + 1)) { backRef = true; k += 1; }   // "... עם זימון" / "... תשלח זימון" at the end: the people already named
+      else continue;
       cut.push([i, k]); i = k - 1;
     }
   }
@@ -415,6 +441,28 @@ function extractInvites_(s) {
   var rest = ' ' + toks.join(' ').replace(/\s+/g, ' ') + ' ';
   for (i = 0; i < explicit.length; i++) if (rest.indexOf(' ' + explicit[i][0]) < 0 && names.indexOf(explicit[i][0]) < 0) names.push(explicit[i][0]);
   return { s: rest, invite: invite, names: names };
+}
+/** v2.57: a command word at the very start ("תזמן את תמרי לפגישה", "תוסיף את דני כמוזמן") is an invite, not the routing command
+ *  that CMD_HEAD_ strips. When the object is a person, the verb gets a ו prefix, which CMD_HEAD_ ignores and extractInvites_ reads. */
+function protectLeadInvite_(s) {
+  var toks = s.replace(/^\s+|\s+$/g, '').split(/\s+/), w = bare_(toks[0] || ''), k = 1, rp, vt;
+  var sched = /^(?:תזמן|תזמני|תזמנו)$/.test(w), add = /^(?:תוסיף|תוסיפי|תוסיפו|הוסף|הוסיפי)$/.test(w);
+  if (!sched && !add) return s;
+  if (!MEETING_RE_.test(s) && !/(?:^|\s)ל(?:פגישה|ישיבה|מפגש)(?=$|[\s,.!?])/.test(s)) return s;
+  if (bare_(toks[k] || '') === 'גם') k++;
+  if (bare_(toks[k] || '') === 'את') {
+    if (invNonPerson_(bare_(toks[k + 1] || ''))) return s;
+    rp = readPeople_(toks, k + 1);
+    if (!rp.people.length) return s;
+    if (add && !(INV_TO_NOUN_RE_.test(bare_(toks[rp.end] || '')) || INV_ADD_END_.test(bare_(toks[rp.end] || '')))) return s;
+  } else if (sched && /^ל-?[א-תA-Za-z]/.test(bare_(toks[k] || '')) && !nameStop_(bare_(toks[k] || ''))) {
+    vt = toks.slice(); vt[k] = toks[k].replace(/^ל-?/, '');
+    if (invNonPerson_(bare_(vt[k]))) return s;
+    rp = readPeople_(vt, k, true);
+    if (!rp.people.length) return s;
+  } else return s;
+  toks[0] = 'ו' + toks[0];
+  return ' ' + toks.join(' ') + ' ';
 }
 function inCut_(cut, i) { for (var c = 0; c < cut.length; c++) if (i >= cut[c][0] && i < cut[c][1]) return true; return false; }
 function withNames_(t, n) { var i = t.indexOf(' – '), w = ' עם ' + joinNames_(n); return i < 0 ? t + w : t.slice(0, i) + w + t.slice(i); }
@@ -472,6 +520,7 @@ function parseHebrewEvent(text, now) {
   function cut(re) { var m = s.match(re); if (m) s = s.replace(re, ' '); return m; }
 
   // leading command words + destination words; then a leftover connector ש ("שמחר", "שהרכב")
+  s = protectLeadInvite_(s);
   var hadHead = hasCommandOrDestHead_(s);
   s = s.replace(new RegExp(CMD_HEAD_), ' ');
   s = s.replace(new RegExp(B + 'בבקשה' + E, 'g'), ' ');

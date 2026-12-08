@@ -84,16 +84,32 @@ public class InviteFlowTest {
         assertEquals("שליחת הזמנות כבויה בהגדרות", InviteFlow.SETTING_OFF_STRIP);
     }
 
-    @Test public void deviceCalendarDoesNotPromiseEmailInvites() {
+    @Test public void contactsAreLookedUpForPhoneCalendarsToo() {
         java.util.List<String> q = java.util.Collections.singletonList("תמר");
-        assertNull(InviteFlow.deviceInviteNote(false, q));
-        assertNull(InviteFlow.deviceInviteNote(true, java.util.Collections.<String>emptyList()));
-        assertNull(InviteFlow.deviceInviteNote(true, null));
-        String note = InviteFlow.deviceInviteNote(true, q);
-        assertEquals(InviteFlow.DEVICE_NO_EMAIL, note);
-        assertTrue(note.contains("יומן המכשיר"));
-        assertTrue(note.contains("Google"));
-        assertFalse(note.contains("עבודה"));
-        assertFalse(note.contains("אישי"));
+        // same decision whether the card writes to Google or to a phone calendar
+        assertTrue(InviteFlow.shouldResolve(q, true, true, true));
+        assertTrue(InviteFlow.shouldResolve(q, true, true, false));
+        // the existing conditions stay: explicit invite wording + the setting on
+        assertFalse(InviteFlow.shouldResolve(q, false, true, true));
+        assertFalse(InviteFlow.shouldResolve(java.util.Collections.<String>emptyList(), true, true, true));
+        assertFalse(InviteFlow.shouldResolve(null, true, true, true));
+        assertFalse(InviteFlow.shouldResolve(q, true, false, true));
+    }
+
+    @Test public void switchingCalendarKeepsTheSameGuests() {
+        // the invitees are resolved once, independent of the destination; both directions give the same attendee list
+        java.util.List<InviteFlow.Invitee> inv = new java.util.ArrayList<>();
+        InviteFlow.Invitee one = InviteFlow.Invitee.resolve("תמר עבודה", BOOK);
+        assertEquals(InviteFlow.Kind.ONE, one.kind);
+        inv.add(one);
+        java.util.List<String> toPhone = InviteFlow.attendees(inv);
+        java.util.List<String> backToGoogle = InviteFlow.attendees(inv);
+        assertEquals(1, toPhone.size());
+        assertEquals(one.chosen.email, toPhone.get(0));
+        assertEquals(toPhone, backToGoogle);
+        // the card line is the same blue strip for both
+        assertTrue(InviteFlow.okStrip(one.chosen).startsWith("זימון יישלח ל: "));
+        // setting off: the orange line shows for every calendar
+        assertTrue(InviteFlow.settingOffHint(java.util.Collections.singletonList("תמר"), false));
     }
 }

@@ -49,6 +49,16 @@ public class ClassifierTest {
         {"תזמיני את דני כהן לישיבת צוות ביום שני", MEETING, false},
         {"להיפגש עם תמר במסעדת כפית במודיעין מחר בשבע בערב ותזמין אותה", MEETING, true},
         {"פגישה עם יוסי מחר בעשר ותשלח לו זימון", MEETING, true},
+        // v2.57: every natural form of an invite request still routes to a meeting
+        {"תזמן את תמרי לפגישה מחר בעשר", MEETING, true},
+        {"ותזמן את תמרי לפגישה מחר בעשר", MEETING, true},
+        {"תזמני את דני לפגישה מחר בעשר", MEETING, true},
+        {"זמן את תמרי ואת דני לפגישה מחר בעשר", MEETING, true},
+        {"להזמין את תמרי לפגישה מחר בעשר", MEETING, true},
+        {"תזמן לתמרי ולדני פגישה מחר בעשר", MEETING, true},
+        {"תוסיף את תמרי כמוזמנת לפגישה מחר בעשר", MEETING, true},
+        {"פגישה מחר בעשר תוסיף את תמרי כמוזמנת", MEETING, true},
+        {"תזמן פגישה מחר בעשר", MEETING, true},
         {"תזמין פיצה לשמונה", TASK, true},
         {"תזמין את הטכנאי למחר", TASK, false},
         {"לשלוח לדני את המצגת עד יום חמישי", TASK, false},
@@ -200,6 +210,11 @@ public class ClassifierTest {
         assertEquals(MEETING, Classifier.classify("תקבע פגישה מחר ב-9", true).kind);
         assertEquals(MEETING, Classifier.classify("פגישה עם הצוות ביום שלישי", false).kind);
         assertEquals(MEETING, Classifier.classify("תזמין את תמר לפגישה מחר בעשר", true).kind);
+        // a leading invite verb is kept for the parser (it is not the routing word «תזמן»)
+        assertEquals("תזמן את תמרי לפגישה מחר בעשר", Classifier.classify("תזמן את תמרי לפגישה מחר בעשר", true).stripped);
+        assertEquals("תזמן לתמרי ולדני פגישה מחר בעשר", Classifier.classify("תזמן לתמרי ולדני פגישה מחר בעשר", true).stripped);
+        // ... while a plain «תזמן פגישה» still drops the command word
+        assertEquals("פגישה מחר בעשר", Classifier.classify("תזמן פגישה מחר בעשר", true).stripped);
     }
 
     @Test public void babitkBody() {

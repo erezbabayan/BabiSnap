@@ -426,7 +426,7 @@ public class VoiceActivity extends Activity {
         return t.size() == 1 && GCalLogic.isDevice(t.get(0)) ? t.get(0) : null;
     }
 
-    /** Written through Calendar Provider (no email invites): the old device destination or a named phone calendar. */
+    /** Written through Calendar Provider: the old device destination or a named phone calendar (guests = Attendees rows, invited by that calendar's sync). */
     private boolean writesToPhone() { return meetingRoute == DeviceCalendarLogic.Route.DEVICE || phoneTarget() != null; }
 
     private String meetingHeadline() {
@@ -472,6 +472,7 @@ public class VoiceActivity extends Activity {
         m.setOnMenuItemClickListener(it -> {
             calTargets.clear(); calTargets.add(calEnabled.get(it.getItemId())); calAmbiguous.clear();
             updateCalChip(true);
+            renderInvites();   // same guests for any calendar; the strips follow the new choice (e.g. the orange setting-off line)
             return true;
         });
         m.setOnDismissListener(pm -> { if (!committed && !cardClosed) restartMeetingCountdown(); });
@@ -533,8 +534,8 @@ public class VoiceActivity extends Activity {
         if (useCalendars()) {
             GCalLogic.Cal phone = phoneTarget();
             if (phone != null) {
-                // one named phone calendar: Calendar Provider only, never also Google (no invites from the phone path)
-                CalQueue.enqueue(getApplicationContext(), draftId, CalQueueLogic.ROUTE_DEVICE, parsed, spoken, new ArrayList<>(), true,
+                // one named phone calendar: Calendar Provider only, never also Google; the guests go in as Attendees rows (that calendar's sync sends the invitation)
+                CalQueue.enqueue(getApplicationContext(), draftId, CalQueueLogic.ROUTE_DEVICE, parsed, spoken, emails, attendeesReady,
                     java.util.Collections.singletonList(phone.id), java.util.Collections.singletonList(phone.label()));
                 return;
             }
@@ -638,7 +639,8 @@ public class VoiceActivity extends Activity {
         inviteQueries = new ArrayList<>();
         JSONArray a = parsed.optJSONArray("invite");
         for (int i = 0; a != null && i < a.length(); i++) inviteQueries.add(a.optString(i));
-        if (writesToPhone() || !InviteFlow.wanted(inviteQueries, Core.sendInvites(this), true)) {
+        // v2.57: phone calendars get guests too (Attendees rows), so the names are looked up whatever the destination
+        if (!InviteFlow.shouldResolve(inviteQueries, Core.sendInvites(this), true, writesToPhone())) {
             showMeetingCard(); return;
         }
         if (checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED) { resolveInvites(); return; }
@@ -747,9 +749,7 @@ public class VoiceActivity extends Activity {
             }
         }
         if (calFallback != null) box.addView(InviteViews.strip(this, false, GCalLogic.deviceFallbackCardMessage(calFallback), null));
-        String deviceNote = InviteFlow.deviceInviteNote(writesToPhone(), inviteQueries);
-        if (deviceNote != null) box.addView(InviteViews.strip(this, false, deviceNote, null));
-        else if (InviteFlow.settingOffHint(inviteQueries, Core.sendInvites(this)))
+        if (InviteFlow.settingOffHint(inviteQueries, Core.sendInvites(this)))
             box.addView(InviteViews.strip(this, false, InviteFlow.SETTING_OFF_STRIP, null));
         box.setVisibility(box.getChildCount() > 0 ? View.VISIBLE : View.GONE);
     }

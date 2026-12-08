@@ -51,4 +51,25 @@ public class CalQueueLogicTest {
         assertTrue(CalQueueLogic.cardHeadline(false).contains("גוגל"));
         assertTrue(CalQueueLogic.cardHeadline(true).contains("המכשיר"));
     }
+
+    @Test public void phoneItemWaitsForTheContactPickerThenWritesOnce() {
+        long t0 = 1_000_000L;
+        assertFalse(CalQueueLogic.waitForPicker(true, t0, t0));                              // guests final: write now
+        assertTrue(CalQueueLogic.waitForPicker(false, t0, t0 + 5_000));                       // picker open: wait
+        assertFalse(CalQueueLogic.waitForPicker(false, t0, t0 + CalQueueLogic.PICKER_WAIT_MS)); // app died mid-picker: never lose the meeting
+        assertFalse(CalQueueLogic.waitForPicker(false, 0L, t0));                              // item from an older version
+    }
+
+    @Test public void fallbackToGoogleKeepsTheGuests() throws Exception {
+        org.json.JSONObject item = new org.json.JSONObject()
+            .put("id", "abc12").put("route", CalQueueLogic.ROUTE_DEVICE).put("calendarId", "device:7")
+            .put("emails", new org.json.JSONArray().put("tamar@example.com")).put("attendeesReady", true);
+        CalQueueLogic.toGoogleFallback(item, "Outlook");
+        assertEquals(CalQueueLogic.ROUTE_GOOGLE, item.getString("route"));
+        assertFalse(item.has("calendarId"));
+        assertEquals("Outlook", item.getString("fellBackFrom"));
+        // the Google path reads these two to add the attendees with sendUpdates=all
+        assertEquals("tamar@example.com", item.getJSONArray("emails").getString(0));
+        assertTrue(item.getBoolean("attendeesReady"));
+    }
 }
