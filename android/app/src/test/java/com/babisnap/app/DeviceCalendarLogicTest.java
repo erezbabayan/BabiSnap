@@ -8,22 +8,38 @@ import java.time.Instant;
 import java.util.Locale;
 
 public class DeviceCalendarLogicTest {
-    @Test public void googleStaysDefaultUntilDeviceIsChosen() {
-        assertEquals(DeviceCalendarLogic.Route.GOOGLE, DeviceCalendarLogic.route(null, false));
-        assertEquals(DeviceCalendarLogic.Route.GOOGLE, DeviceCalendarLogic.route(null, true));
-        assertEquals(DeviceCalendarLogic.Route.GOOGLE, DeviceCalendarLogic.route("", true));
-        assertEquals(DeviceCalendarLogic.Route.GOOGLE, DeviceCalendarLogic.route(DeviceCalendarLogic.GOOGLE, true));
-        assertEquals(DeviceCalendarLogic.Route.GOOGLE, DeviceCalendarLogic.route("graph", true));
-        assertEquals(DeviceCalendarLogic.Route.GOOGLE, DeviceCalendarLogic.route("microsoft", false));
+    // ---- the old «יעד לפגישות» is moved once into «יומנים» (legacyMove)
+    @Test public void legacyGoogleDestinationChangesNothing() {
+        for (String dest : new String[]{null, "", DeviceCalendarLogic.GOOGLE, "graph"}) {
+            DeviceCalendarLogic.LegacyMove m = DeviceCalendarLogic.legacyMove(dest, true, 7L, true, true, false);
+            assertTrue(m.done);
+            assertFalse("Google destination: no default is changed", m.makeDefault);
+        }
     }
 
-    @Test public void deviceChoiceDoesNotSilentlyFallBack() {
-        assertEquals(DeviceCalendarLogic.Route.DEVICE, DeviceCalendarLogic.route(DeviceCalendarLogic.DEVICE, true));
-        assertEquals(DeviceCalendarLogic.Route.DEVICE_UNAVAILABLE, DeviceCalendarLogic.route(DeviceCalendarLogic.DEVICE, false));
+    @Test public void legacyDeviceDestinationWithASavedCalendarBecomesTheDefault() {
+        DeviceCalendarLogic.LegacyMove m = DeviceCalendarLogic.legacyMove(DeviceCalendarLogic.DEVICE, true, 7L, true, true, false);
+        assertTrue(m.done);
+        assertTrue(m.makeDefault);
     }
 
-    @Test public void disconnectReturnsToGoogle() {
-        assertEquals(DeviceCalendarLogic.GOOGLE, DeviceCalendarLogic.destinationAfterDisconnect());
+    @Test public void legacyDeviceDestinationWithoutASavedCalendarMovesNothing() {
+        assertFalse(DeviceCalendarLogic.legacyMove(DeviceCalendarLogic.DEVICE, false, 7L, true, true, false).makeDefault);
+        assertFalse(DeviceCalendarLogic.legacyMove(DeviceCalendarLogic.DEVICE, true, -1L, true, true, false).makeDefault);
+        assertTrue(DeviceCalendarLogic.legacyMove(DeviceCalendarLogic.DEVICE, false, -1L, false, false, false).done);
+    }
+
+    @Test public void legacyMoveWaitsForThePermissionAndIsNotMarkedDone() {
+        DeviceCalendarLogic.LegacyMove m = DeviceCalendarLogic.legacyMove(DeviceCalendarLogic.DEVICE, true, 7L, false, false, false);
+        assertFalse("tried again once the permission is back", m.done);
+        assertFalse(m.makeDefault);
+    }
+
+    @Test public void legacyCalendarOfTheSameGoogleAccountOrGoneKeepsPrimary() {
+        DeviceCalendarLogic.LegacyMove same = DeviceCalendarLogic.legacyMove(DeviceCalendarLogic.DEVICE, true, 7L, true, false, true);
+        assertTrue(same.done); assertFalse(same.makeDefault);
+        DeviceCalendarLogic.LegacyMove gone = DeviceCalendarLogic.legacyMove(DeviceCalendarLogic.DEVICE, true, 7L, true, false, false);
+        assertTrue(gone.done); assertFalse(gone.makeDefault);
     }
 
     @Test public void onlyContributorAndAboveAreWritable() {

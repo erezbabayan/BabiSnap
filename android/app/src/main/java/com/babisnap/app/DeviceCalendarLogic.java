@@ -17,19 +17,33 @@ public final class DeviceCalendarLogic {
     /** {@code CalendarContract.Calendars.CAL_ACCESS_CONTRIBUTOR}: can insert events. */
     public static final int CONTRIBUTOR = 500;
 
-    public enum Route { GOOGLE, DEVICE, DEVICE_UNAVAILABLE }
-
     /**
-     * Anything other than an explicit device choice stays on Google, including when the device
-     * calendar is already connected. A device choice that is not usable does not fall back silently.
+     * The old «יעד לפגישות» (pref {@code cal_dest}) is gone: every meeting goes to the spoken calendar of «יומנים», or to its default.
+     * What is left of the old setting is moved ONCE into «יומנים» by {@link #legacyMove}.
      */
-    public static Route route(String pref, boolean deviceReady) {
-        if (!DEVICE.equals(pref)) return Route.GOOGLE;
-        return deviceReady ? Route.DEVICE : Route.DEVICE_UNAVAILABLE;
+    public static final class LegacyMove {
+        /** True when the old setting can be dropped now (false = try again later, e.g. the calendar permission is missing). */
+        public final boolean done;
+        /** True when the saved phone calendar becomes the default calendar of «יומנים». */
+        public final boolean makeDefault;
+        LegacyMove(boolean done, boolean makeDefault) { this.done = done; this.makeDefault = makeDefault; }
     }
 
-    /** Disconnecting the device calendar returns new meetings to Google. */
-    public static String destinationAfterDisconnect() { return GOOGLE; }
+    /**
+     * @param calDest      the old {@code cal_dest} value
+     * @param connected    the old «device_cal_on» flag
+     * @param savedId      the old single phone calendar ({@code device_cal_id}), or -1
+     * @param permission   the calendar permission is granted now
+     * @param pickable     that calendar is in the list of writable phone calendars of other accounts (shown in «יומנים»)
+     * @param sameGoogle   that calendar belongs to the Google account BabiSnap writes to (it stays «כבר ב־Google», the default stays «ראשי»)
+     */
+    public static LegacyMove legacyMove(String calDest, boolean connected, long savedId, boolean permission, boolean pickable, boolean sameGoogle) {
+        if (!DEVICE.equals(calDest)) return new LegacyMove(true, false);
+        if (!connected || savedId <= 0) return new LegacyMove(true, false);
+        if (!permission) return new LegacyMove(false, false);
+        if (sameGoogle || !pickable) return new LegacyMove(true, false);
+        return new LegacyMove(true, true);
+    }
 
     public static boolean writable(int accessLevel) { return accessLevel >= CONTRIBUTOR; }
 

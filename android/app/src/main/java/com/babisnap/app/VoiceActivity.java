@@ -360,9 +360,6 @@ public class VoiceActivity extends Activity {
             }
         } catch (Exception ignored) {}
         armMeetingDraft();
-        if (meetingRoute == DeviceCalendarLogic.Route.DEVICE_UNAVAILABLE) {
-            dropDraft(); done(DeviceCalendar.ERR_UNAVAILABLE); return;
-        }
         showMeeting();
     }
 
@@ -378,12 +375,12 @@ public class VoiceActivity extends Activity {
     /**
      * Reads «ביומן עבודה» from the sentence and removes the calendar name from the text the classifier/parser see
      * (the word «ביומן» stays, so classification is the same as for «ביומן» alone; day/time parsing is untouched).
-     * Does nothing (returns c) when the feature is not active, the device calendar is the destination, or no enabled calendar is named.
+     * Does nothing (returns c) when the feature is not active or no enabled calendar is named.
      */
     private Classifier.Result routeGoogleCalendars(Classifier.Result c) {
         calEnabled.clear(); calTargets.clear(); calAmbiguous.clear(); calDefault = null; calFallback = null;
         try {
-            if (DeviceCalendarLogic.DEVICE.equals(Core.prefs(this).getString(DeviceCalendar.PREF_DEST, DeviceCalendarLogic.GOOGLE))) return c;
+            GCalStore.migrateLegacyDevice(this); // the old «יעד לפגישות» no longer skips «יומנים»: it became the default there (once)
             if (!GCalStore.active(this)) return c;
             calEnabled.addAll(GCalStore.enabled(this));
             calDefault = GCalStore.defaultCal(this);
@@ -401,7 +398,7 @@ public class VoiceActivity extends Activity {
         }
     }
 
-    private boolean useCalendars() { return meetingRoute == DeviceCalendarLogic.Route.GOOGLE && !calEnabled.isEmpty(); }
+    private boolean useCalendars() { return !calEnabled.isEmpty(); }
 
     /** A named / default phone calendar that is gone or not writable → Google primary, with a short note on the card. */
     private void checkPhoneCalendars() {
@@ -419,20 +416,19 @@ public class VoiceActivity extends Activity {
         calTargets.clear(); calTargets.addAll(r.targets);
     }
 
-    /** The one phone calendar this meeting goes to, or null (Google, or the old single device destination). */
+    /** The one phone calendar this meeting goes to, or null (Google). */
     private GCalLogic.Cal phoneTarget() {
         if (!useCalendars()) return null;
         List<GCalLogic.Cal> t = currentTargets();
         return t.size() == 1 && GCalLogic.isDevice(t.get(0)) ? t.get(0) : null;
     }
 
-    /** Written through Calendar Provider: the old device destination or a named phone calendar (guests = Attendees rows, invited by that calendar's sync). */
-    private boolean writesToPhone() { return meetingRoute == DeviceCalendarLogic.Route.DEVICE || phoneTarget() != null; }
+    /** Written through Calendar Provider: a named / default phone calendar of «יומנים» (guests = Attendees rows, invited by that calendar's sync). */
+    private boolean writesToPhone() { return phoneTarget() != null; }
 
+    /** ALWAYS the calendar the meeting goes to («יירשם ביומן משכ"ל»); primary Google stays «יומן גוגל». */
     private String meetingHeadline() {
-        GCalLogic.Cal p = phoneTarget();
-        if (p != null) return CalQueueLogic.cardHeadlineNamed(p.label());
-        return CalQueueLogic.cardHeadline(meetingRoute == DeviceCalendarLogic.Route.DEVICE);
+        return useCalendars() ? GCalLogic.headline(currentTargets()) : CalQueueLogic.cardHeadline(false);
     }
 
     private List<GCalLogic.Cal> currentTargets() { return GCalLogic.targetsFor(calTargets, calDefault); }
@@ -491,7 +487,6 @@ public class VoiceActivity extends Activity {
     /** Capture a durable draft as soon as we know it is a meeting — survives leave-before-card. */
     private String draftId;
     private void armMeetingDraft() {
-        meetingRoute = DeviceCalendar.route(this);
         draftId = BabiTkJson.newClientId();
         pendingMeeting = true;
         committed = false;
@@ -523,12 +518,10 @@ public class VoiceActivity extends Activity {
     private boolean cardClosed, awaitingConsent;
     private final Runnable closeCard = () -> { if (!cardClosed) done(null); };
     private String jobClientId;
-    private DeviceCalendarLogic.Route meetingRoute = DeviceCalendarLogic.Route.GOOGLE;
 
     private void enqueueMeeting(boolean attendeesReady) {
         if (draftId == null || parsed == null) return;
-        String route = meetingRoute == DeviceCalendarLogic.Route.DEVICE
-            ? CalQueueLogic.ROUTE_DEVICE : CalQueueLogic.ROUTE_GOOGLE;
+        String route = CalQueueLogic.ROUTE_GOOGLE; // a phone calendar of «יומנים» is enqueued below with its own route
         List<String> emails = attendeesReady ? InviteFlow.attendees(invitees) : new ArrayList<>();
         jobClientId = draftId;
         if (useCalendars()) {

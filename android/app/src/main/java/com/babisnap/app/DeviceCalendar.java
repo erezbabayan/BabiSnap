@@ -56,33 +56,12 @@ final class DeviceCalendar {
             && c.checkSelfPermission(Manifest.permission.WRITE_CALENDAR) == PackageManager.PERMISSION_GRANTED;
     }
 
-    /** User finished connect (permission + a chosen calendar id). */
-    static boolean isReady(Context c) {
-        return hasPermission(c)
-            && Core.prefs(c).getBoolean(PREF_ON, false)
-            && Core.prefs(c).getLong(PREF_ID, -1L) > 0;
-    }
-
-    static DeviceCalendarLogic.Route route(Context c) {
-        String pref = Core.prefs(c).getString(PREF_DEST, DeviceCalendarLogic.GOOGLE);
-        boolean ready = false;
-        // Google (the default) must not touch Calendar Provider.
-        if (DeviceCalendarLogic.DEVICE.equals(pref)) {
-            ready = isReady(c);
-            if (ready) {
-                try {
-                    if (!stillWritable(c, Core.prefs(c).getLong(PREF_ID, -1L))) ready = false;
-                } catch (SecurityException e) {
-                    ready = false;
-                } catch (Exception ignored) { /* insert reports a provider failure */ }
-            }
-        }
-        return DeviceCalendarLogic.route(pref, ready);
-    }
-
-    static String savedName(Context c) {
-        String n = Core.prefs(c).getString(PREF_NAME, "");
-        return n == null || n.isEmpty() ? "יומן" : n;
+    /**
+     * «יומן המכשיר» is connected: the calendar permission is granted AND the user did not disconnect. Phone calendars appear in «יומנים»
+     * only then. (Old queue items of the single-calendar days still read {@link #PREF_ID}, which is kept.)
+     */
+    static boolean connected(Context c) {
+        return hasPermission(c) && Core.prefs(c).getBoolean(PREF_ON, false);
     }
 
     /** Visible calendars the user can insert into. Primary first, then by label. */

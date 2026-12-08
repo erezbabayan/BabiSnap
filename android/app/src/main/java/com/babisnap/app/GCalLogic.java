@@ -434,15 +434,86 @@ public final class GCalLogic {
         return "היומן " + n + " בטלפון לא זמין – הפגישה תירשם ביומן Google";
     }
 
-    /** True for the queue errors after which a named phone calendar is skipped and the meeting goes to Google primary. */
+    /**
+     * True for the queue errors after which a phone-calendar item is skipped and the meeting goes to Google primary: the calendar is gone,
+     * the permission is gone, or «יומן המכשיר» was disconnected. Also for items of the old single-calendar days (no calendar id).
+     */
     public static boolean deviceShouldFallBack(String calendarId, String error) {
-        if (!isDevice(calendarId) || error == null) return false;
+        if (error == null) return false;
         return error.equals(DEVICE_ERR_GONE) || error.equals(DEVICE_ERR_PERMISSION) || error.equals(DEVICE_ERR_UNAVAILABLE);
     }
     // the same strings as DeviceCalendar.ERR_* (kept here so the decision is unit-tested without Android)
     public static final String DEVICE_ERR_PERMISSION = "אין גישה ליומן המכשיר. אשרו קריאה וכתיבה בהגדרות.";
-    public static final String DEVICE_ERR_UNAVAILABLE = "היעד הוא יומן המכשיר, אבל אין יומן זמין. בחרו יומן בהגדרות, או החזירו את היעד ל-Google.";
-    public static final String DEVICE_ERR_GONE = "היומן שנבחר לא זמין. בחרו יומן אחר בהגדרות.";
+    public static final String DEVICE_ERR_UNAVAILABLE = "יומן המכשיר מנותק או שאין יומן זמין בטלפון.";
+    public static final String DEVICE_ERR_GONE = "היומן שנבחר לא זמין. בחרו יומן אחר ב״יומנים״.";
+
+    // ---------------------------------------------------------------- «יומן המכשיר» connect / disconnect, Google sign-out, card headline
+
+    public static boolean hasPrimary(List<Cal> cals) {
+        if (cals != null) for (Cal c : cals) if (c.primary) return true;
+        return false;
+    }
+
+    /**
+     * The default shown when «יומנים» opens: the saved one if it is in the list, else Google «ראשי», else (a list of phone calendars only,
+     * no Google account) the first phone calendar. So a phone-only list always has a real default.
+     */
+    public static String initialDefault(List<Cal> fresh, String savedDefault) {
+        if (fresh != null) for (Cal c : fresh) if (c.id.equals(savedDefault)) return savedDefault;
+        if (hasPrimary(fresh)) return PRIMARY;
+        return fresh != null && !fresh.isEmpty() ? fresh.get(0).id : PRIMARY;
+    }
+
+    /** Toast after «נתק» on «יומן המכשיר». */
+    public static String disconnectNotice(boolean hadPhoneDefault) {
+        return hadPhoneDefault
+            ? "יומן המכשיר נותק. ברירת המחדל חזרה ליומן הראשי ב-Google."
+            : "יומן המכשיר נותק. יומני הטלפון יצאו מהרשימה.";
+    }
+
+    /** What stays of the choices in «יומנים» when the Google account signs out: the phone-calendar picks only (Google calendars belong to the account). */
+    public static final class Kept {
+        public final Set<String> checked;
+        public final String defaultId;
+        public final Map<String, String> aliases;
+        /** False = nothing left to keep: the caller clears every choice (back to the old behaviour). */
+        public final boolean any;
+        Kept(Set<String> checked, String defaultId, Map<String, String> aliases, boolean any) {
+            this.checked = checked; this.defaultId = defaultId; this.aliases = aliases; this.any = any;
+        }
+    }
+
+    public static Kept keepPhoneOnly(Set<String> checked, String defaultId, Map<String, String> aliases) {
+        Set<String> c = new LinkedHashSet<>();
+        if (checked != null) for (String id : checked) if (isDevice(id)) c.add(id);
+        Map<String, String> a = new LinkedHashMap<>();
+        if (aliases != null) for (Map.Entry<String, String> e : aliases.entrySet()) if (isDevice(e.getKey())) a.put(e.getKey(), e.getValue());
+        String d = isDevice(defaultId) ? defaultId : PRIMARY;
+        if (isDevice(d)) c.add(d);
+        return new Kept(c, d, a, !c.isEmpty());
+    }
+
+    /** Adds a phone calendar to the cached phone list when it is not there yet (the list is otherwise refreshed only when «יומנים» opens). */
+    public static List<Cal> addDevice(List<Cal> cached, Cal cal) {
+        List<Cal> out = new ArrayList<>(cached == null ? Collections.<Cal>emptyList() : cached);
+        if (cal != null && !out.contains(cal)) out.add(cal);
+        return out;
+    }
+
+    /**
+     * Card headline: ALWAYS the calendar the meeting goes to. Primary Google stays «יומן גוגל» (as always); any other calendar, Google or phone,
+     * is named; several calendars (several Google ones named in one sentence) are listed.
+     */
+    public static String headline(List<Cal> targets) {
+        if (targets == null || targets.isEmpty()) return CalQueueLogic.cardHeadline(false);
+        if (targets.size() == 1) {
+            Cal c = targets.get(0);
+            return c.primary ? CalQueueLogic.cardHeadline(false) : CalQueueLogic.cardHeadlineNamed(c.label());
+        }
+        StringBuilder b = new StringBuilder("פגישה · יירשם ביומנים: ");
+        for (int i = 0; i < targets.size(); i++) { if (i > 0) b.append(" · "); b.append(targets.get(i).label()); }
+        return b.toString();
+    }
 
     /** Hidden explanation behind the «ⓘ» next to «יומנים» in Settings. */
     public static final String INFO_TEXT =
