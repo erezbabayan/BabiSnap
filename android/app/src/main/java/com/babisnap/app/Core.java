@@ -67,6 +67,26 @@ public final class Core {
         return parser;
     }
 
+    private static final java.util.concurrent.atomic.AtomicBoolean WARMING = new java.util.concurrent.atomic.AtomicBoolean();
+
+    /**
+     * Loads and compiles the JS parser ahead of time, on a low-priority background thread, while the user is still speaking.
+     * Without it the first parse after the process starts paid the Rhino load + compile on the UI thread right after speech ended.
+     * Does nothing once the parser is loaded. Never throws: a failure here only means the first parse loads it as before.
+     * Pass the application context (no Activity reference is kept).
+     */
+    public static void prewarmParser(Context app) {
+        if (parser != null || app == null) return;
+        if (!WARMING.compareAndSet(false, true)) return;
+        Thread t = new Thread(() -> {
+            try { parser(app); } catch (Throwable ignored) {
+            } finally { WARMING.set(false); }
+        }, "babisnap-parser-warm");
+        t.setDaemon(true);
+        t.setPriority(Thread.NORM_PRIORITY - 1);
+        try { t.start(); } catch (Throwable ignored) { WARMING.set(false); }
+    }
+
     public static JSONObject parse(Context c, String text) throws Exception { return parse(c, text, false); }
 
     /** @param skipDestStrip true for BabiTk task/note titles, so a word like "ביומן" that is content (not a destination) is kept. */

@@ -89,6 +89,15 @@ public final class CalQueueLogic {
         return queuedAt > 0 && now - queuedAt < PICKER_WAIT_MS;
     }
 
+    /** Slack after {@link #PICKER_WAIT_MS}, so the re-check never lands inside the wait window (clock rounding). */
+    static final long PICKER_RECHECK_SLACK_MS = 5_000L;
+
+    /** Delay until a waiting phone-calendar item is checked again: the rest of the picker wait plus {@link #PICKER_RECHECK_SLACK_MS}. */
+    static long pickerRecheckDelayMs(long queuedAt, long now) {
+        long left = queuedAt > 0 ? queuedAt + PICKER_WAIT_MS - now : 0L;
+        return Math.max(0L, left) + PICKER_RECHECK_SLACK_MS;
+    }
+
     /**
      * The phone calendar is gone / not allowed: the item becomes a Google one. Everything else stays — above all {@code emails}, so the
      * guests are invited through the Google attendees path (sendUpdates=all) instead of being lost.

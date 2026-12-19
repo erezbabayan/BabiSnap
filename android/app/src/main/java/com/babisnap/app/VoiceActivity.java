@@ -63,7 +63,7 @@ public class VoiceActivity extends Activity {
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
-        SnapHeartbeat.onAppOpen(this);
+        SnapHeartbeat.onAppOpen(getApplicationContext()); // returns at once: its work runs on a background thread
         // Recreate after process death: never leave a blank dialog — start a fresh listen session.
         if (b != null) {
             beginListenUi();
@@ -86,6 +86,7 @@ public class VoiceActivity extends Activity {
     }
 
     private void beginListenUi() {
+        Core.prewarmParser(getApplicationContext()); // background: Rhino + parser.js ready before speech ends
         if (!SpeechRecognizer.isRecognitionAvailable(this)) { systemDialog(); return; }
         try { requestWindowFeature(Window.FEATURE_NO_TITLE); } catch (Exception ignored) {}
         WhatsAppCapture.sweep(getCacheDir());
