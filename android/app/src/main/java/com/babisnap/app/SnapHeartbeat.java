@@ -8,8 +8,21 @@ import java.util.List;
 final class SnapHeartbeat {
     private static volatile boolean inFlight;
 
+    /**
+     * Returns immediately. The checks, the encrypted BabiTk store (Keystore) and the install id are read on a background thread,
+     * so the recording screen reaches SpeechRecognizer.startListening without waiting for them.
+     */
     static void onAppOpen(Context c) {
-        Context app = c.getApplicationContext();
+        final Context app = c.getApplicationContext();
+        Thread t = new Thread(() -> {
+            try { checkAndSend(app); } catch (Throwable ignored) { }
+        }, "snap-heartbeat-check");
+        t.setDaemon(true);
+        t.setPriority(Thread.MIN_PRIORITY);
+        try { t.start(); } catch (Throwable ignored) { }
+    }
+
+    private static void checkAndSend(Context app) {
         String email = SnapRegistry.normalizeEmail(Core.prefs(app).getString("email", null));
         if (!SnapRegistry.validEmail(email) || !SnapClient.configured()) return;
         String ver = SnapInstall.appVersion(app);
@@ -23,15 +36,13 @@ final class SnapHeartbeat {
         String installId = SnapInstall.id(app);
         List<String> sources = SnapRegistry.sources(true, BabiTk.hasToken(app));
         String device = SnapInstall.deviceLabel();
-        new Thread(() -> {
-            try {
+        try {
                 SnapRegistry.PostResult r = SnapClient.post(email, installId, SnapRegistry.EVENT_HEARTBEAT, sources, ver, device);
                 if (r != null && r.ok) {
                     Core.prefs(app).edit().putLong(SnapInstall.HB_AT, System.currentTimeMillis()).putString(SnapInstall.HB_VER, ver).apply();
                 }
-            } catch (Exception ignored) {
-            } finally { inFlight = false; }
-        }, "snap-heartbeat").start();
+        } catch (Exception ignored) {
+        } finally { inFlight = false; }
     }
 
     private SnapHeartbeat() {}

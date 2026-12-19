@@ -115,9 +115,13 @@ public final class CalQueue {
         }
     }
 
+    /** Serializes calendar writes: the immediate run after the picker and a delayed picker re-check never write the same item at once. */
+    private static final Object WRITE_LOCK = new Object();
+
     /** Picker finished: attach invitees and schedule a patch (Google only). */
     public static void setAttendees(Context c, String clientId, List<String> emails) {
         if (clientId == null) return;
+        boolean rerun = false, device = false;
         synchronized (CalQueue.class) {
             JSONArray q = queue(c);
             for (int i = 0; i < q.length(); i++) {
@@ -132,11 +136,14 @@ public final class CalQueue {
                         o.put("status", "pending_patch");
                     }
                     saveQueue(c, q);
-                    kickOne(c, clientId, CalQueueLogic.ROUTE_DEVICE.equals(o.optString("route")));
+                    rerun = true; device = CalQueueLogic.ROUTE_DEVICE.equals(o.optString("route"));
                 } catch (Exception ignored) {}
-                return;
+                break;
             }
         }
+        // Outside the queue lock. REPLACE: a delayed picker re-check still waiting (KEEP would keep it) is replaced by a run now,
+        // so the finished picker never waits for the re-check. A run already writing holds WRITE_LOCK and finishes first.
+        if (rerun) kickOne(c, clientId, device, ExistingWorkPolicy.REPLACE);
     }
 
     public static int pending(Context c) {
@@ -227,6 +234,10 @@ public final class CalQueue {
     private static String workName(String id) { return "cal-" + id; }
 
     private static void kickOne(Context c, String id, boolean device) {
+        kickOne(c, id, device, ExistingWorkPolicy.KEEP);
+    }
+
+    private static void kickOne(Context c, String id, boolean device, ExistingWorkPolicy policy) {
         Constraints.Builder cb = new Constraints.Builder();
         if (!device) cb.setRequiredNetworkType(NetworkType.CONNECTED);
         OneTimeWorkRequest w = new OneTimeWorkRequest.Builder(CalWorker.class)
@@ -234,7 +245,23 @@ public final class CalQueue {
             .setConstraints(cb.build())
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
             .build();
-        WorkManager.getInstance(c).enqueueUniqueWork(workName(id), ExistingWorkPolicy.KEEP, w);
+        WorkManager.getInstance(c).enqueueUniqueWork(workName(id), policy, w);
+    }
+
+    /**
+     * Phone-calendar item waiting for the contact picker: run it again shortly after {@link CalQueueLogic#PICKER_WAIT_MS}, when it is
+     * written with whatever guests it has. WorkManager keeps this across process death, so a picker killed mid-way never strands the meeting.
+     * Own unique name, so it does not depend on the state of the item's own work.
+     */
+    private static void schedulePickerRecheck(Context c, String id, long delayMs) {
+        try {
+            OneTimeWorkRequest w = new OneTimeWorkRequest.Builder(CalWorker.class)
+                .setInputData(new Data.Builder().putString("id", id).build())
+                .setInitialDelay(delayMs, TimeUnit.MILLISECONDS)
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
+                .build();
+            WorkManager.getInstance(c).enqueueUniqueWork("cal-picker-" + id, ExistingWorkPolicy.REPLACE, w);
+        } catch (Exception ignored) { /* the item stays queued; Settings ← «נסה שוב» still sends it */ }
     }
 
     /** Re-kick every non-failed item (e.g. after sign-in). */
@@ -402,6 +429,10 @@ public final class CalQueue {
         public CalWorker(Context c, WorkerParameters p) { super(c, p); }
 
         @Override public Result doWork() {
+            synchronized (WRITE_LOCK) { return doWorkLocked(); }
+        }
+
+        private Result doWorkLocked() {
             Context c = getApplicationContext();
             String id = getInputData().getString("id");
             if (id == null || id.isEmpty()) return Result.success();
@@ -433,9 +464,16 @@ public final class CalQueue {
                 for (int i = 0; ea != null && i < ea.length(); i++) if (!ea.optString(i).isEmpty()) guests.add(ea.optString(i));
                 // «יומן המכשיר» disconnected after this item was queued: it goes to Google instead (below), written once
                 boolean disconnected = !Core.prefs(c).getBoolean(DeviceCalendar.PREF_ON, false);
-                if (!disconnected && CalQueueLogic.waitForPicker(item.optBoolean("attendeesReady", true), item.optLong("queuedAt", 0L), System.currentTimeMillis())) {
+                // fresh read: the picker may have finished (setAttendees) after doWork read the item
+                JSONObject fresh = find(c, id);
+                if (fresh != null) item = fresh;
+                long nowMs = System.currentTimeMillis();
+                if (!disconnected && CalQueueLogic.waitForPicker(item.optBoolean("attendeesReady", true), item.optLong("queuedAt", 0L), nowMs)) {
                     note(c, "אין");
-                    return Result.success();   // the contact picker is still open: setAttendees() runs this item again with the final guests
+                    // the contact picker is still open: setAttendees() runs this item again with the final guests;
+                    // if the app dies mid-picker, the delayed re-check writes it once the wait has passed
+                    schedulePickerRecheck(c, id, CalQueueLogic.pickerRecheckDelayMs(item.optLong("queuedAt", 0L), nowMs));
+                    return Result.success();
                 }
                 DeviceCalendar.Saved saved = disconnected ? new DeviceCalendar.Saved(DeviceCalendar.ERR_UNAVAILABLE, false)
                     : GCalLogic.isDevice(calId)
