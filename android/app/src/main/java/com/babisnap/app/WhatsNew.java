@@ -99,6 +99,12 @@ final class WhatsNew {
         "תיקון: הכותרת ״יומנים״ בהגדרות מוצגת בשורה אחת, גם בגופן גדול."
     };
 
+    /** Release notes for v2.60. Keyed in {@link #NOTES} as {@code "2.60"}. */
+    static final String[] NOTES_2_60 = {
+        "פתיחה ופענוח מהירים יותר בהקלטה הראשונה (טעינת הפארסר ובדיקות רקע בלי לעכב את המיקרופון).",
+        "אמינות משופרת: פגישות ביומן הטלפון עם בחירת מוזמנים לא נתקעות יותר אם האפליקציה נסגרת באמצע."
+    };
+
     /**
      * Ordered registry of versions that have notes, oldest first. This is the single place
      * to edit when a new release should appear in the dialog: add {@code NOTES_X_Y} above
@@ -118,6 +124,7 @@ final class WhatsNew {
         m.put("2.57", NOTES_2_57);
         m.put("2.58", NOTES_2_58);
         m.put("2.59", NOTES_2_59);
+        m.put("2.60", NOTES_2_60);
         NOTES = Collections.unmodifiableMap(m);
     }
 
