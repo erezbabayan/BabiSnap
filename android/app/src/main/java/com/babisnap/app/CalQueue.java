@@ -194,7 +194,7 @@ public final class CalQueue {
             JSONArray q = queue(c);
             for (int i = 0; i < q.length(); i++) {
                 String id = q.optJSONObject(i).optString("id");
-                if (!id.isEmpty()) wm.cancelUniqueWork(workName(id));
+                if (!id.isEmpty()) { wm.cancelUniqueWork(workName(id)); wm.cancelUniqueWork("cal-picker-" + id); }
             }
         } catch (Exception ignored) {}
         synchronized (CalQueue.class) {
@@ -591,14 +591,17 @@ public final class CalQueue {
                 // attendeesReady defaults false only when explicitly set; normal undo sets it true at enqueue
                 boolean attendeesReady = item.optBoolean("attendeesReady", true);
 
-                if (hasEmails && !attendeesReady) {
-                    // Insert done; wait for contact picker — keep queue row, do not markSent yet
+                long nowMs = System.currentTimeMillis();
+                if (CalQueueLogic.waitForPicker(attendeesReady, item.optLong("queuedAt", 0L), nowMs)) {
+                    // Insert done; wait for contact picker even when emails is still empty — setAttendees() runs immediately when picker finishes,
+                    // and the delayed re-check finishes cleanly if the app dies mid-picker.
                     update(c, id, o -> o.put("status", "pending_patch").put("inserted", true));
                     note(c, "אין");
+                    schedulePickerRecheck(c, id, CalQueueLogic.pickerRecheckDelayMs(item.optLong("queuedAt", 0L), nowMs));
                     return Result.success();
                 }
 
-                if (hasEmails && attendeesReady && eventId != null) {
+                if (hasEmails && eventId != null) {
                     String tok = authorizeToken(c);
                     if (tok == null) { needsAuth(c, id); return Result.success(); }
                     List<String> list = new ArrayList<>();

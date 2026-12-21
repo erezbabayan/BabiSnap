@@ -63,6 +63,7 @@ public class VoiceActivity extends Activity {
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
+        UndoDraft.recover(getApplicationContext()); // enqueue any 5s undo draft orphaned by process death
         SnapHeartbeat.onAppOpen(getApplicationContext()); // returns at once: its work runs on a background thread
         // Recreate after process death: never leave a blank dialog — start a fresh listen session.
         if (b != null) {
@@ -87,6 +88,7 @@ public class VoiceActivity extends Activity {
 
     private void beginListenUi() {
         Core.prewarmParser(getApplicationContext()); // background: Rhino + parser.js ready before speech ends
+        ContactsCache.prewarm(getApplicationContext()); // background, RAM-only, only when READ_CONTACTS is already granted
         if (!SpeechRecognizer.isRecognitionAvailable(this)) { systemDialog(); return; }
         try { requestWindowFeature(Window.FEATURE_NO_TITLE); } catch (Exception ignored) {}
         WhatsAppCapture.sweep(getCacheDir());
@@ -470,6 +472,7 @@ public class VoiceActivity extends Activity {
             calTargets.clear(); calTargets.add(calEnabled.get(it.getItemId())); calAmbiguous.clear();
             updateCalChip(true);
             renderInvites();   // same guests for any calendar; the strips follow the new choice (e.g. the orange setting-off line)
+            persistMeetingDraft();
             return true;
         });
         m.setOnDismissListener(pm -> { if (!committed && !cardClosed) restartMeetingCountdown(); });
@@ -494,6 +497,7 @@ public class VoiceActivity extends Activity {
     }
     private void dropDraft() {
         pendingMeeting = false; draftId = null; jobClientId = null;
+        UndoDraft.clear(getApplicationContext());
     }
 
     @Override protected void onActivityResult(int req, int res, Intent data) {
@@ -520,8 +524,27 @@ public class VoiceActivity extends Activity {
     private final Runnable closeCard = () -> { if (!cardClosed) done(null); };
     private String jobClientId;
 
+    private void persistMeetingDraft() {
+        if (!pendingMeeting || committed || draftId == null || parsed == null) return;
+        List<String> emails = InviteFlow.attendees(invitees);
+        if (useCalendars()) {
+            GCalLogic.Cal phone = phoneTarget();
+            if (phone != null) {
+                UndoDraft.saveMeeting(getApplicationContext(), draftId, CalQueueLogic.ROUTE_DEVICE, parsed, spoken, emails,
+                    java.util.Collections.singletonList(phone.id), java.util.Collections.singletonList(phone.label()));
+                return;
+            }
+            List<GCalLogic.Cal> w = GCalLogic.writeOrder(currentTargets());
+            UndoDraft.saveMeeting(getApplicationContext(), draftId, CalQueueLogic.ROUTE_GOOGLE, parsed, spoken, emails,
+                GCalLogic.ids(w), GCalLogic.labels(w));
+            return;
+        }
+        UndoDraft.saveMeeting(getApplicationContext(), draftId, CalQueueLogic.ROUTE_GOOGLE, parsed, spoken, emails, null, null);
+    }
+
     private void enqueueMeeting(boolean attendeesReady) {
         if (draftId == null || parsed == null) return;
+        UndoDraft.clear(getApplicationContext());
         String route = CalQueueLogic.ROUTE_GOOGLE; // a phone calendar of «יומנים» is enqueued below with its own route
         List<String> emails = attendeesReady ? InviteFlow.attendees(invitees) : new ArrayList<>();
         jobClientId = draftId;
@@ -648,7 +671,7 @@ public class VoiceActivity extends Activity {
         final Context app = getApplicationContext();
         new Thread(() -> {
             List<ContactMatcher.Contact> all;
-            try { all = ContactsSource.load(app); } catch (Exception e) { all = new ArrayList<>(); }
+            try { all = ContactsCache.inviteContacts(app); } catch (Exception e) { all = new ArrayList<>(); }
             final List<InviteFlow.Invitee> r = new ArrayList<>();
             for (String q : inviteQueries) r.add(InviteFlow.Invitee.resolve(q, all));
             runOnUiThread(() -> { if (isFinishing() || cardClosed) return; invitees.addAll(r); showMeetingCard(); });
@@ -685,6 +708,7 @@ public class VoiceActivity extends Activity {
         renderInvites();
         android.widget.ProgressBar bar = findViewById(R.id.countdown);
         pendingMeeting = true;
+        persistMeetingDraft();
         findViewById(R.id.undo).setOnClickListener(v -> {
             ui.removeCallbacks(commit); if (meetingBarAnim != null) meetingBarAnim.cancel(); dropDraft(); done("בוטל – לא נרשם ביומן");
         });
@@ -773,8 +797,9 @@ public class VoiceActivity extends Activity {
         DestIcon.chip(chip, DestIcon.of(c.kind));
         ((TextView) findViewById(R.id.summary)).setText(CardText.saved(title, date != null, p.optInt("d"), p.optInt("m"), p.optInt("y"), time, p.optString("location", "")));
         android.widget.ProgressBar bar = findViewById(R.id.countdown);
+        UndoDraft.saveBabiTk(getApplicationContext(), pendingId, pendingBody);
         android.animation.ObjectAnimator.ofInt(bar, "progress", (int) UNDO_MS, 0).setDuration(UNDO_MS).start();
-        findViewById(R.id.undo).setOnClickListener(v -> { ui.removeCallbacks(commit); pendingBody = null; done("בוטל – לא נשלח ל-BabiTk"); });
+        findViewById(R.id.undo).setOnClickListener(v -> { ui.removeCallbacks(commit); pendingBody = null; UndoDraft.clear(getApplicationContext()); done("בוטל – לא נשלח ל-BabiTk"); });
         ui.postDelayed(commit, UNDO_MS);
     }
 
@@ -792,6 +817,7 @@ public class VoiceActivity extends Activity {
         if (BabiTkJson.isWhatsAppPayload(pendingBody)) { pendingBody = null; done("בוטל – לא נשלח לוואטסאפ"); return; }
         if (BabiTkJson.isCallPayload(pendingBody)) { pendingBody = null; done(CallDial.CANCELLED); return; }
         committed = true; ui.removeCallbacks(commit);
+        UndoDraft.clear(getApplicationContext());
         BabiTk.enqueue(getApplicationContext(), pendingId, pendingBody);
         done(BabiTk.hasToken(this) ? null : (BabiTk.needsRepair(this) ? "BabiTk " + BabiTk.NOT_CONNECTED : "BabiTk לא מחובר") + ": הפריט נשמר במכשיר ויישלח אחרי חיבור (BabiSnap ← הגדרות ← BabiTk)");
     }
@@ -972,7 +998,7 @@ public class VoiceActivity extends Activity {
         final int ticket = waGate.current();
         new Thread(() -> {
             List<WhatsAppRecipients.Contact> list;
-            try { list = WhatsAppContacts.load(app); }
+            try { list = ContactsCache.whatsAppContacts(app); }
             catch (Exception e) { list = new ArrayList<>(); }
             final List<WhatsAppRecipients.Contact> ready = list;
             runOnUiThread(() -> {
@@ -1373,7 +1399,7 @@ public class VoiceActivity extends Activity {
         final Context app = getApplicationContext();
         new Thread(() -> {
             List<WhatsAppRecipients.Contact> list;
-            try { list = WhatsAppContacts.load(app, false); }
+            try { list = ContactsCache.callContacts(app); }
             catch (Exception e) { list = new ArrayList<>(); }
             final List<WhatsAppRecipients.Contact> ready = list;
             runOnUiThread(() -> {

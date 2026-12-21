@@ -109,8 +109,14 @@ public final class BabiTk {
     }
     static synchronized void saveQueue(Context c, JSONArray a) { Core.prefs(c).edit().putString(QUEUE, a.toString()).commit(); }
     public static synchronized void enqueue(Context c, String clientId, String body) {
-        if (BabiTkJson.isWhatsAppPayload(body)) return;
+        if (BabiTkJson.isWhatsAppPayload(body) || BabiTkJson.isCallPayload(body)) return;
         JSONArray a = queue(c);
+        if (clientId != null && !clientId.isEmpty()) {
+            for (int i = 0; i < a.length(); i++) {
+                JSONObject o = a.optJSONObject(i);
+                if (o != null && clientId.equals(o.optString("id"))) { kick(c); return; }
+            }
+        }
         try { a.put(new JSONObject().put("id", clientId).put("body", body)); } catch (Exception ignored) {}
         saveQueue(c, a); kick(c);
     }

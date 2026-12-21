@@ -51,8 +51,21 @@ var DATE_DAYW = (function () {
   keys.sort(function (a, b) { return b.length - a.length; });
   return '(\\d{1,2}|' + keys.join('|') + ')';
 })();
+var HE_ORD_DAYS = { 'ראשון': 1, 'שני': 2, 'שלישי': 3, 'רביעי': 4, 'חמישי': 5, 'שישי': 6, 'שביעי': 7, 'שמיני': 8, 'תשיעי': 9, 'עשירי': 10 };
+function monthDayNum_(w) {
+  if (Object.prototype.hasOwnProperty.call(HE_ORD_DAYS, w)) return HE_ORD_DAYS[w];
+  return dateDayNum_(w);
+}
+var MONTH_DAYW = (function () {
+  var seen = {}, keys = [], k, i, src = [HE_DATE_DAYS, HE_NUMS, HE_ORD_DAYS];
+  for (i = 0; i < src.length; i++) {
+    for (k in src[i]) if (Object.prototype.hasOwnProperty.call(src[i], k) && !seen[k]) { seen[k] = 1; keys.push(k); }
+  }
+  keys.sort(function (a, b) { return b.length - a.length; });
+  return '(\\d{1,2}|' + keys.join('|') + ')';
+})();
 var MONTHS_ALT_ = Object.keys(HE_MONTHS).join('|');
-var MONTH_AHEAD_ = '(?!\\s+(?:(?:ב|ל)\\s*)?(?:' + MONTHS_ALT_ + ')(?=$|[\\s,.!?]))';
+var MONTH_AHEAD_ = '(?!\\s+(?:(?:ב|ל)\\s*)?(?:' + MONTHS_ALT_ + '|חודש)(?=$|[\\s,.!?]))';
 
 var DAY_LETTERS = { "א'": 'ראשון', "ב'": 'שני', "ג'": 'שלישי', "ד'": 'רביעי', "ה'": 'חמישי', "ו'": 'שישי', "ש'": 'שבת' };
 var SYNONYMS = [
@@ -66,6 +79,8 @@ var SYNONYMS = [
   [/(\s)(?:בבקר)(?=$|[\s,.!?])/g, '$1בבוקר'],
   [/(\s)(?:בשעתיים)(?=$|[\s,.!?])/g, '$1לשעתיים'],
   [/(\s)(?:תזכיר לי|תזכירי לי|תכניס|תכניסי|תיצור|צור|תקבעו)(?=$|[\s,.!?])/g, '$1תקבע'],
+  [/(\s)(?:ב-?חצות) וחצי(?=$|[\s,.!?])/g, '$1ב-00:30'],
+  [/(\s)(?:ב-?חצות) ורבע(?=$|[\s,.!?])/g, '$1ב-00:15'],
   [/(\s)(?:ב-?חצות)(?=$|[\s,.!?])/g, '$1ב-00:00']
 ];
 // Command prefixes ("תוסיף לי", "תקבע לי", "שים לי"...) and leftover time-of-day words never belong in a title.
@@ -85,7 +100,7 @@ function stripConnectorShin_(s) {
   if (m && m[1].charAt(0) === 'ש' && m[1].length > 1 && !SHIN_KEEP_[m[1]]) return s.slice(1);
   return s;
 }
-var TOD_ = /(^|\s)(?:בערב|בבוקר|בצהריים|בצהרים|בלילה|אחה"צ|אחר הצהריים|אחרי הצהריים|לפנות ערב)(?=$|[\s,.!?])/g;
+var TOD_ = /(^|\s)(?:בערב|בבוקר|בצהריים|בצהרים|בלילה|הלילה|לפנות בוקר|אחה"צ|אחר הצהריים|אחרי הצהריים|לפנות ערב)(?=$|[\s,.!?])/g;
 function cleanTitle_(t) {
   t = t.replace(CMD_PREFIX_, '');
   t = t.replace(TOD_, ' – ');                      // a removed time word between two phrases becomes a separator
@@ -484,6 +499,13 @@ function addDays_(y, m, d, k) {
   return { y: t.getUTCFullYear(), m: t.getUTCMonth() + 1, d: t.getUTCDate(), dow: t.getUTCDay() };
 }
 function dowOf_(y, m, d) { return new Date(Date.UTC(y, m - 1, d)).getUTCDay(); }
+function daysInMonth_(y, m) { return new Date(Date.UTC(y, m, 0)).getUTCDate(); }
+function validCalDate_(y, m, d) { return m >= 1 && m <= 12 && d >= 1 && d <= daysInMonth_(y, m); }
+function addMonths_(y, m, d, k) {
+  var tot = (y * 12 + (m - 1)) + k, ny = Math.floor(tot / 12), nm = (tot % 12) + 1;
+  var nd = Math.min(d, daysInMonth_(ny, nm));
+  return { y: ny, m: nm, d: nd, dow: dowOf_(ny, nm, nd) };
+}
 
 function titleOf_(s) {
   var t = s.replace(new RegExp(B + '(?:ב|ל|ה|ו|של|עם|ב-|ל-|ביום|יום|בשעה|שעה|ל-?יום|ב-?יום)' + '(?=\\s*$)'), ' ');
@@ -510,6 +532,21 @@ function eveningContext_(s) {
   if (/(?:^|\s)ארוחת ערב(?=$|[\s,.!?])/.test(s)) return 'evening';
   if (/(?:^|\s)(?:ה)?ערב(?=$|[\s,.!?])/.test(s)) return 'evening';
   return null;
+}
+function resolveHour_(h, explicit24, period, s) {
+  if (!explicit24) {
+    if (period === 'בבוקר' || period === 'לפנות בוקר') { if (h === 12) h = 0; }
+    else if (period === 'בלילה') { if (h >= 7 && h <= 11) h += 12; else if (h === 12) h = 0; }
+    else if (period) { if (h < 12) h += 12; }
+    else {
+      var ev = eveningContext_(s);
+      if (ev === 'lunch' && h >= 1 && h <= 5) h += 12;
+      else if (ev === 'night' && h >= 8 && h <= 11) h += 12;
+      else if (ev === 'evening' && h >= 1 && h <= 11) h += 12;
+      else if (h >= 1 && h <= 7) h += 12;
+    }
+  }
+  return h === 24 ? 0 : h;
 }
 
 function parseHebrewEvent(text, now) {
@@ -563,19 +600,41 @@ function parseHebrewEvent(text, now) {
   if (m) r.durationMin = toNum_(m[1]) * (m[2] === 'שעות' ? 60 : 1);
 
   // ---- date
-  var dateRel = null, dateCal = null, dateWd = null, date = null;
+  var dateRel = null, dateCal = null, dateWd = null, date = null, nextWeek = false, nextSun = null;
   if (cut(new RegExp(B + '(?:ה|ל|ב)?מחרתיים' + E))) dateRel = addDays_(now.y, now.m, now.d, 2);
   else if (cut(new RegExp(B + '(?:ה|ל|ב)?מחר' + E))) dateRel = addDays_(now.y, now.m, now.d, 1);
   else if (cut(new RegExp(B + '(?:ה|ל)?היום' + E))) dateRel = addDays_(now.y, now.m, now.d, 0);
   if (!dateRel) {
     m = cut(new RegExp(B + '(?:בעוד|עוד) ' + NUMW + ' ימים' + E));
     if (m) dateRel = addDays_(now.y, now.m, now.d, toNum_(m[1]));
+    else if (cut(new RegExp(B + '(?:בעוד|עוד) שבועיים' + E))) dateRel = addDays_(now.y, now.m, now.d, 14);
+    else if ((m = cut(new RegExp(B + '(?:בעוד|עוד) ' + NUMW + ' שבועות' + E)))) dateRel = addDays_(now.y, now.m, now.d, toNum_(m[1]) * 7);
     else if (cut(new RegExp(B + '(?:בעוד|עוד) שבוע' + E))) dateRel = addDays_(now.y, now.m, now.d, 7);
-    else if (cut(new RegExp(B + '(?:ב|ל|ה)?שבוע הבא' + E))) {
+    else if (cut(new RegExp(B + '(?:בעוד|עוד) חודשיים' + E))) dateRel = addMonths_(now.y, now.m, now.d, 2);
+    else if ((m = cut(new RegExp(B + '(?:בעוד|עוד) ' + NUMW + ' חודשים' + E)))) dateRel = addMonths_(now.y, now.m, now.d, toNum_(m[1]));
+    else if (cut(new RegExp(B + '(?:בעוד|עוד) חודש' + E))) dateRel = addMonths_(now.y, now.m, now.d, 1);
+    else if ((m = cut(new RegExp(B + '(?:ב|ל)?סוף\\s+ה?חודש(\\s+הבא)?' + E)))) {
+      var bm = m[1] ? addMonths_(now.y, now.m, 1, 1) : { y: now.y, m: now.m };
+      var ld = daysInMonth_(bm.y, bm.m);
+      dateRel = { y: bm.y, m: bm.m, d: ld, dow: dowOf_(bm.y, bm.m, ld) };
+    } else if (cut(new RegExp(B + '(?:ב|ל)?(?:סוף\\s+ה?שבוע|סופ"?ש)' + E))) {
+      // Israeli weekend starts Friday (dow 5); if today is Friday -> today
+      var fk = (5 - now.dow + 7) % 7;
+      dateRel = addDays_(now.y, now.m, now.d, fk);
+    } else if (cut(new RegExp(B + '(?:ב|ל|ה)?שבוע הבא' + E))) {
       var wk = (0 - now.dow + 7) % 7;
       if (wk === 0) wk = 7; // on Sunday, "next week" is the following Sunday
-      dateRel = addDays_(now.y, now.m, now.d, wk);
+      nextWeek = true;
+      nextSun = addDays_(now.y, now.m, now.d, wk);
+      dateRel = nextSun;
     }
+  }
+  // Day of month ("ב-15 לחודש", "בשלישי לחודש", "ב-15 לחודש הבא"): must run before weekday & time parsers.
+  m = cut(new RegExp(B + '(?:בתאריך\\s+)?(?:(?:ב|ל|ה)\'?)?(?:-)?(?:ה-?)?' + MONTH_DAYW + '\\s+(?:ל|ב)חודש(\\s+הבא)?' + E));
+  if (m) {
+    var mdd = monthDayNum_(m[1]), mNext = !!m[2], myy = now.y, mmm = now.m;
+    if (mNext || mdd < now.d) { mmm++; if (mmm > 12) { mmm = 1; myy++; } }
+    if (validCalDate_(myy, mmm, mdd)) dateCal = { y: myy, m: mmm, d: mdd, dow: dowOf_(myy, mmm, mdd) };
   }
   // Calendar dates are always matched and stripped, even if a weekday/relative was also said.
   // Dotted HH.MM is a clock (left for the time parser) when there is no year, the hour is 0-23,
@@ -584,32 +643,41 @@ function parseHebrewEvent(text, now) {
   var dottedClock = clockish && +clockish[1] <= 23 && (+clockish[2] === 0 || +clockish[2] === 15 || +clockish[2] === 30 || +clockish[2] === 45 || +clockish[2] > 12);
   if (dottedClock && new RegExp('(?:^|\\s)(?:ב|ל)?(?:-)?(?:ה-?)?\\d{1,2}\\.\\d{2}\\s+(?:(?:ב|ל)\\s*)?(?:' + MONTHS_ALT_ + ')(?=$|[\\s,.!?])').test(s)) dottedClock = false;
   var dd, mm, yy;
-  m = dottedClock ? null : cut(/(?:^|\s)(?:בתאריך\s+)?(?:ב|ל)?(?:-)?(?:ה-?)?(\d{1,2})[\/.](\d{1,2})(?:[\/.](\d{2,4}))?(?=$|[\s,!?])/);
-  if (m) { dd = +m[1]; mm = +m[2]; yy = m[3] ? +m[3] : null; }
-  else {
-    m = cut(new RegExp(B + '(?:בתאריך\s+)?(?:(?:ב|ל|ה)\'?)?(?:-)?(?:ה-?)?' + DATE_DAYW + ' (?:(?:ב|ל)\\s*)?(' + MONTHS_ALT_ + ')(?: (\\d{4}))?' + E));
-    if (m) { dd = dateDayNum_(m[1]); mm = HE_MONTHS[m[2]]; yy = m[3] ? +m[3] : null; }
-  }
-  if (m && mm >= 1 && mm <= 12 && dd >= 1 && dd <= 31) {
-    if (yy !== null && yy < 100) yy += 2000;
-    if (yy === null) {
-      yy = now.y;
-      if (mm < now.m || (mm === now.m && dd < now.d)) yy++; // past date => next year
+  if (!dateCal) {
+    m = dottedClock ? null : cut(/(?:^|\s)(?:בתאריך\s+)?(?:ב|ל)?(?:-)?(?:ה-?)?(\d{1,2})[\/.](\d{1,2})(?:[\/.](\d{2,4}))?(?=$|[\s,!?])/);
+    if (m) { dd = +m[1]; mm = +m[2]; yy = m[3] ? +m[3] : null; }
+    else {
+      m = cut(new RegExp(B + '(?:בתאריך\\s+)?(?:(?:ב|ל|ה)\'?)?(?:-)?(?:ה-?)?' + DATE_DAYW + ' (?:(?:ב|ל)\\s*)?(' + MONTHS_ALT_ + ')(?: (\\d{4}))?' + E));
+      if (m) { dd = dateDayNum_(m[1]); mm = HE_MONTHS[m[2]]; yy = m[3] ? +m[3] : null; }
     }
-    dateCal = { y: yy, m: mm, d: dd, dow: dowOf_(yy, mm, dd) };
-    // leftovers: "ב-15.11 לנובמבר", a stray "בתאריך"
-    cut(new RegExp(B + '(?:בתאריך)' + E));
-    cut(new RegExp(B + "(?:ב|ל)'?" + E));
-    cut(new RegExp(B + '(?:ב|ל)?(?:' + MONTHS_ALT_ + ')' + E));
+    if (m && mm >= 1 && mm <= 12 && dd >= 1 && dd <= 31) {
+      if (yy !== null && yy < 100) yy += 2000;
+      if (yy === null) {
+        yy = now.y;
+        if (mm < now.m || (mm === now.m && dd < now.d)) yy++; // past date => next year
+      }
+      if (validCalDate_(yy, mm, dd)) {
+        dateCal = { y: yy, m: mm, d: dd, dow: dowOf_(yy, mm, dd) };
+        // leftovers: "ב-15.11 לנובמבר", a stray "בתאריך"
+        cut(new RegExp(B + '(?:בתאריך)' + E));
+        cut(new RegExp(B + "(?:ב|ל)'?" + E));
+        cut(new RegExp(B + '(?:ב|ל)?(?:' + MONTHS_ALT_ + ')' + E));
+      }
+    }
   }
   // Weekday is always stripped from the title; it only sets the date when no calendar date was said.
   m = cut(new RegExp(B + '(?:ב|ל)?(?:-)?יום (' + HE_DAYS.join('|') + ')( הבא| הקרוב)?' + E));
   if (!m) m = cut(new RegExp(B + '(?:ב|ל)(' + HE_DAYS.join('|') + ')( הבא| הקרוב)?' + E));
   if (m) {
     var target = HE_DAYS.indexOf(m[1]);
-    var k = (target - now.dow + 7) % 7;
-    if (k === 0) k = 7; // same weekday => next week
-    dateWd = addDays_(now.y, now.m, now.d, k);
+    if (nextWeek && nextSun) {
+      dateWd = addDays_(nextSun.y, nextSun.m, nextSun.d, target);
+      dateRel = dateWd; // weekday + "בשבוע הבא" => that weekday of next week, not Sunday
+    } else {
+      var k = (target - now.dow + 7) % 7;
+      if (k === 0) k = 7; // same weekday => next week
+      dateWd = addDays_(now.y, now.m, now.d, k);
+    }
   }
   var motzaei = false;
   if (!dateCal && !dateRel && !dateWd) {
@@ -621,15 +689,46 @@ function parseHebrewEvent(text, now) {
   } else if (cut(new RegExp(B + '(?:ב)?מוצאי[- ]?שבת' + E)) || cut(new RegExp(B + 'מוצ["״]ש' + E))) {
     motzaei = true;
   }
+  var tonight = false;
+  if (cut(new RegExp(B + 'הלילה' + E))) {
+    tonight = true;
+    if (!dateCal && !dateRel && !dateWd) dateRel = addDays_(now.y, now.m, now.d, 0);
+  }
   date = dateCal || dateRel || dateWd;
   if (!date) { date = addDays_(now.y, now.m, now.d, 0); r.dateDefaulted = true; }
 
   // ---- time
-  var period = null, h = null, min = 0, explicit24 = false;
-  // a bare number is the hour only right before the period word ("4 בערב", "5 וחצי בערב"), never from elsewhere ("4 היום בערב")
-  var pm = cut(new RegExp(B + NUMW + '( וחצי| ורבע)? (בבוקר|בצהריים|בערב|בלילה)' + E));
+  var period = tonight ? 'בלילה' : null, h = null, min = 0, explicit24 = false;
+  // a bare number is the hour only right before the period word ("4 בערב", "5 וחצי בערב", "3 לפנות בוקר"), never from elsewhere ("4 היום בערב")
+  var pm = cut(new RegExp(B + '(?:ב-?|ל-?)?' + NUMW + '( וחצי| ורבע)? (בבוקר|בצהריים|בערב|בלילה|לפנות בוקר)' + E));
   if (pm) { period = pm[3]; h = toNum_(pm[1]); min = { ' וחצי': 30, ' ורבע': 15 }[pm[2]] || 0; explicit24 = h >= 13; }
-  else if ((pm = cut(new RegExp(B + '(בבוקר|בצהריים|בערב|בלילה)' + E)))) period = pm[1];
+  else if ((pm = cut(new RegExp(B + '(בבוקר|בצהריים|בערב|בלילה|לפנות בוקר)' + E)))) period = pm[1];
+  // Time ranges ("מ-3 עד 5", "מ 15:00 עד 17:00", "משעה 10 עד 12", "בין 3 ל-5"): set start time and duration.
+  if (h === null) {
+    var RT = '(?:(\\d{1,2})\\s*[:.]\\s*(\\d{2})|' + NUMW + '( וחצי| ורבע| ועשרים| ועשר)?)';
+    var rm = cut(new RegExp(B + '(?:מ-?שעה\\s+|מ-\\s*|מ\\s+|מ)' + RT + '\\s+עד\\s+(?:שעה\\s+|ל-?\\s*)?' + RT + MONTH_AHEAD_ + E)) ||
+             cut(new RegExp(B + 'בין\\s+(?:שעה\\s+)?' + RT + '\\s+ל-?\\s*' + RT + MONTH_AHEAD_ + E));
+    if (rm) {
+      var fracMin = { ' וחצי': 30, ' ורבע': 15, ' ועשרים': 20, ' ועשר': 10 };
+      var h1 = rm[1] ? +rm[1] : toNum_(rm[3]), m1 = rm[1] ? +rm[2] : (fracMin[rm[4]] || 0);
+      var e1 = rm[1] ? clockExplicit24_(rm[1], h1) : h1 >= 13;
+      var h2 = rm[5] ? +rm[5] : toNum_(rm[7]), m2 = rm[5] ? +rm[6] : (fracMin[rm[8]] || 0);
+      var e2 = rm[5] ? clockExplicit24_(rm[5], h2) : h2 >= 13;
+      if (h1 <= 24 && m1 < 60 && h2 <= 24 && m2 < 60) {
+        h1 = resolveHour_(h1, e1, period, s);
+        if (e2) h2 = h2 === 24 ? 0 : h2;
+        else if (period) h2 = resolveHour_(h2, false, period, s);
+        else {
+          h2 = h2 === 24 ? 0 : h2;
+          if (h2 * 60 + m2 <= h1 * 60 + m1 && h2 >= 1 && h2 <= 11 && (h2 + 12) * 60 + m2 > h1 * 60 + m1) h2 += 12;
+        }
+        var rdur = (h2 * 60 + m2) - (h1 * 60 + m1);
+        if (rdur <= 0) rdur += 1440;
+        h = h1; min = m1; explicit24 = true;
+        if (rdur > 0 && rdur <= 1440) r.durationMin = rdur;
+      }
+    }
+  }
   var P = '(?:בשעה|ב-|ב|ל-|ל|עד)?\\s?';
   m = h === null ? cut(new RegExp(B + P + 'רבע ל(?:-)?' + NUMW + MONTH_AHEAD_ + E)) : null;
   if (m) { h = toNum_(m[1]) - 1; min = 45; if (h === 0) h = 12; }
@@ -663,22 +762,10 @@ function parseHebrewEvent(text, now) {
     h = Math.floor(tot / 60); min = tot % 60; r.allDay = false; r.dateDefaulted = false;
   } else if (h !== null && h <= 24 && min < 60) {
     r.allDay = false; // an explicit time wins over "כל היום"
-    if (!explicit24) {
-      if (period === 'בבוקר') { if (h === 12) h = 0; }
-      else if (period === 'בלילה') { if (h >= 7 && h <= 11) h += 12; else if (h === 12) h = 0; }
-      else if (period) { if (h < 12) h += 12; }       // צהריים/ערב
-      else {
-        var ev = eveningContext_(s);
-        if (ev === 'lunch' && h >= 1 && h <= 5) h += 12;
-        else if (ev === 'night' && h >= 8 && h <= 11) h += 12;
-        else if (ev === 'evening' && h >= 1 && h <= 11) h += 12;
-        else if (h >= 1 && h <= 7) h += 12;            // no period: 1-7 => afternoon
-      }
-    }
-    if (h === 24) h = 0;
+    h = resolveHour_(h, explicit24, period, s);
   } else if (period) {
     r.allDay = false;
-    h = { 'בבוקר': 9, 'בצהריים': 13, 'בערב': 19, 'בלילה': 21 }[period]; min = 0;
+    h = { 'בבוקר': 9, 'בצהריים': 13, 'בערב': 19, 'בלילה': 21, 'לפנות בוקר': 5 }[period]; min = 0;
   } else if (r.allDay) { h = 0; min = 0; r.durationMin = 1440; } // all-day: no time of day (not "defaulted")
   else { h = 9; min = 0; r.timeDefaulted = true; }
   if (motzaei) {
