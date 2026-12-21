@@ -998,7 +998,7 @@ public class VoiceActivity extends Activity {
         final int ticket = waGate.current();
         new Thread(() -> {
             List<WhatsAppRecipients.Contact> list;
-            try { list = ContactsCache.whatsAppContacts(app); }
+            try { list = ContactsCache.whatsAppContacts(() -> WhatsAppContacts.load(app)); }
             catch (Exception e) { list = new ArrayList<>(); }
             final List<WhatsAppRecipients.Contact> ready = list;
             runOnUiThread(() -> {
@@ -1399,7 +1399,7 @@ public class VoiceActivity extends Activity {
         final Context app = getApplicationContext();
         new Thread(() -> {
             List<WhatsAppRecipients.Contact> list;
-            try { list = ContactsCache.callContacts(app); }
+            try { list = ContactsCache.callContacts(() -> WhatsAppContacts.load(app, false)); }
             catch (Exception e) { list = new ArrayList<>(); }
             final List<WhatsAppRecipients.Contact> ready = list;
             runOnUiThread(() -> {

@@ -91,12 +91,20 @@ final class ContactsCache {
 
     static List<WhatsAppRecipients.Contact> whatsAppContacts(Context c) {
         final Context app = c.getApplicationContext();
-        return WA.getOrLoad(System.currentTimeMillis(), () -> WhatsAppContacts.load(app, true));
+        return whatsAppContacts(() -> WhatsAppContacts.load(app, true));
+    }
+
+    static List<WhatsAppRecipients.Contact> whatsAppContacts(Loader<WhatsAppRecipients.Contact> loader) {
+        return WA.getOrLoad(System.currentTimeMillis(), loader);
     }
 
     static List<WhatsAppRecipients.Contact> callContacts(Context c) {
         final Context app = c.getApplicationContext();
-        return CALL.getOrLoad(System.currentTimeMillis(), () -> WhatsAppContacts.load(app, false));
+        return callContacts(() -> WhatsAppContacts.load(app, false));
+    }
+
+    static List<WhatsAppRecipients.Contact> callContacts(Loader<WhatsAppRecipients.Contact> loader) {
+        return CALL.getOrLoad(System.currentTimeMillis(), loader);
     }
 
     static void clear() {

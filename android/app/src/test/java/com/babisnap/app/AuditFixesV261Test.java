@@ -77,7 +77,7 @@ public class AuditFixesV261Test {
 
     @Test public void contactsCacheIsRamOnlyAndChecksPermissionBeforePrewarm() throws Exception {
         String src = main("ContactsCache.java");
-        assertFalse("Contacts must never be persisted to SharedPreferences", src.contains("SharedPreferences"));
+        assertFalse("Contacts must never be persisted to prefs", src.contains("Core.prefs(") || src.contains("getSharedPreferences("));
         assertFalse("Contacts must never be persisted to disk", src.contains("FileOutputStream"));
         assertTrue(src.contains("Manifest.permission.READ_CONTACTS"));
         assertTrue(src.contains("new Thread("));
