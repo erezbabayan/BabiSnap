@@ -105,6 +105,13 @@ final class WhatsNew {
         "אמינות משופרת: פגישות ביומן הטלפון עם בחירת מוזמנים לא נתקעות יותר אם האפליקציה נסגרת באמצע."
     };
 
+    /** Release notes for v2.61. Keyed in {@link #NOTES} as {@code "2.61"}. */
+    static final String[] NOTES_2_61 = {
+        "תיקון הוספת מוזמנים ביומן Google בבחירת איש קשר",
+        "דיוק משופר בפארסר לתאריכים, שעות וטווחי זמן בעברית",
+        "שיפור מהירות בטעינת אנשי קשר ושמירת טיוטה בחלון הביטול"
+    };
+
     /**
      * Ordered registry of versions that have notes, oldest first. This is the single place
      * to edit when a new release should appear in the dialog: add {@code NOTES_X_Y} above
@@ -125,6 +132,7 @@ final class WhatsNew {
         m.put("2.58", NOTES_2_58);
         m.put("2.59", NOTES_2_59);
         m.put("2.60", NOTES_2_60);
+        m.put("2.61", NOTES_2_61);
         NOTES = Collections.unmodifiableMap(m);
     }
 
