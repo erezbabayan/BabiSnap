@@ -51,4 +51,21 @@ public class UpdateCheckTest {
         assertEquals("יש לך את הגרסה האחרונה (2.39)", UpdateCheck.upToDate("2.39"));
         assertEquals("https://github.com/erezbabayan/BabiSnap/releases/latest/download/BabiSnap.apk", UpdateCheck.APK_URL);
     }
+
+    @Test public void readUtf8ReadsFullStreamAndRespectsCap() throws Exception {
+        String json = "{\"tag_name\":\"v2.61\",\"body\":\"שלום עולם\"}";
+        byte[] bytes = json.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        assertEquals(json, UpdateCheck.readUtf8(new java.io.ByteArrayInputStream(bytes), 1024));
+        assertEquals("", UpdateCheck.readUtf8(new java.io.ByteArrayInputStream(new byte[0]), 1024));
+        assertEquals("", UpdateCheck.readUtf8(null, 1024));
+        assertEquals("abcde", UpdateCheck.readUtf8(new java.io.ByteArrayInputStream("abcdefghij".getBytes(java.nio.charset.StandardCharsets.UTF_8)), 5));
+        assertEquals("v2.61", UpdateCheck.tagFrom(UpdateCheck.readUtf8(new java.io.ByteArrayInputStream(bytes), UpdateCheck.MAX_BODY_BYTES)));
+    }
+
+    @Test public void updateCheckAvoidsApi33ReadAllBytes() throws Exception {
+        String src = new String(java.nio.file.Files.readAllBytes(java.nio.file.Path.of("src/main/java/com/babisnap/app/UpdateCheck.java")),
+            java.nio.charset.StandardCharsets.UTF_8);
+        assertFalse("Must stay API 26 compatible", src.contains("readAllBytes("));
+        assertTrue(src.contains("readUtf8("));
+    }
 }

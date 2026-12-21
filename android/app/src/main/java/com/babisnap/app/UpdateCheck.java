@@ -10,7 +10,10 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 import org.json.JSONObject;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.net.HttpURLConnection;
 import java.net.URL;
 
@@ -26,6 +29,7 @@ final class UpdateCheck {
     static final String APK_URL = "https://github.com/erezbabayan/BabiSnap/releases/latest/download/BabiSnap.apk";
     static final String PREF_LAST = "upd_last_check";
     static final long DAY_MS = 24L * 3600 * 1000;
+    static final int MAX_BODY_BYTES = 256 * 1024;
     static final String MSG_UP_TO_DATE = "יש לך את הגרסה האחרונה";
     static final String MSG_OFFLINE = "לא הצלחנו לבדוק עדכונים. נסו שוב כשיש אינטרנט.";
     static final String MSG_CHECKING = "בודק עדכונים…";
@@ -102,12 +106,25 @@ final class UpdateCheck {
             c.setRequestProperty("Accept", "application/vnd.github+json");
             c.setRequestProperty("User-Agent", "BabiSnap-update-check"); // generic, no device / user info
             if (c.getResponseCode() != 200) return "";
-            try (InputStream in = c.getInputStream()) { return tagFrom(new String(in.readAllBytes(), "UTF-8")); }
+            try (InputStream in = c.getInputStream()) { return tagFrom(readUtf8(in, MAX_BODY_BYTES)); }
         } catch (Exception ignored) {
             return "";
         } finally {
             if (c != null) c.disconnect();
         }
+    }
+
+    /** Reads at most {@code maxBytes} from {@code in} as UTF-8 (API 26 safe, no InputStream.readAllBytes). */
+    static String readUtf8(InputStream in, int maxBytes) throws IOException {
+        if (in == null || maxBytes <= 0) return "";
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buf = new byte[4096];
+        int remaining = maxBytes, n;
+        while (remaining > 0 && (n = in.read(buf, 0, Math.min(buf.length, remaining))) > 0) {
+            out.write(buf, 0, n);
+            remaining -= n;
+        }
+        return new String(out.toByteArray(), StandardCharsets.UTF_8);
     }
 
     private static void show(Activity a, String installed, String latest) {

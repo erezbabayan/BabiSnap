@@ -45,6 +45,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
+        UndoDraft.recover(getApplicationContext()); // enqueue any 5s undo draft orphaned by process death
         WidgetSize.forgetOldPref(Core.prefs(this));
         RecordLaunch.forgetOldPref(Core.prefs(this));
         SnapHeartbeat.onAppOpen(this); // registry: at most once a day, or when the version changed
@@ -726,6 +727,8 @@ public class MainActivity extends Activity {
         String installId = SnapInstall.id(this);
         if (email != null) revokeGoogle();
         reportGoogleDisconnect(false);
+        UndoDraft.clear(getApplicationContext());
+        ContactsCache.clear();
         BabiTk.wipeAll(getApplicationContext());
         CalQueue.wipeAll(getApplicationContext());
         WhatsAppCapture.deleteAll(getApplicationContext());
