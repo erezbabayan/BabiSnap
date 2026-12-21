@@ -30,12 +30,12 @@ public class AuditFixesV261Test {
         String cal = main("CalQueue.java");
         String g = between(cal, "private Result doGoogle(", "private static String calendarOf(");
         assertFalse("Must not require hasEmails before waiting for picker", g.contains("if (hasEmails && !attendeesReady)"));
-        assertTrue(g.contains("CalQueueLogic.waitForPicker(attendeesReady, item.optLong("queuedAt", 0L), nowMs)"));
-        assertTrue(g.contains("schedulePickerRecheck(c, id, CalQueueLogic.pickerRecheckDelayMs(item.optLong("queuedAt", 0L), nowMs))"));
-        assertTrue(g.contains("o.put("status", "pending_patch").put("inserted", true)"));
+        assertTrue(g.contains("CalQueueLogic.waitForPicker(attendeesReady, item.optLong(\"queuedAt\", 0L), nowMs)"));
+        assertTrue(g.contains("schedulePickerRecheck(c, id, CalQueueLogic.pickerRecheckDelayMs(item.optLong(\"queuedAt\", 0L), nowMs))"));
+        assertTrue(g.contains("o.put(\"status\", \"pending_patch\").put(\"inserted\", true)"));
 
         String wipe = between(cal, "public static void wipeAll(", "static synchronized JSONArray queue(");
-        assertTrue(wipe.contains("wm.cancelUniqueWork("cal-picker-" + id)"));
+        assertTrue(wipe.contains("wm.cancelUniqueWork(\"cal-picker-\" + id)"));
     }
 
     // ---- 2. In-memory contacts cache (ContactsCache) ----
@@ -147,6 +147,6 @@ public class AuditFixesV261Test {
         assertTrue(between(va, "private void enqueueMeeting(", "private final android.os.Handler ui").contains("UndoDraft.clear("));
         assertTrue(between(va, "private void commitPending()", "protected void onStop()").contains("UndoDraft.clear("));
         assertTrue(between(ma, "private void deleteAll()", "private void debugParserTest()").contains("UndoDraft.clear("));
-        assertTrue(between(btk, "public static synchronized void enqueue(", "public static int pending(").contains("clientId.equals(o.optString("id"))"));
+        assertTrue(between(btk, "public static synchronized void enqueue(", "public static int pending(").contains("clientId.equals(o.optString(\"id\"))"));
     }
 }
