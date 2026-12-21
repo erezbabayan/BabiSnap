@@ -315,7 +315,7 @@ public class MainActivity extends Activity {
             return;
         }
         if (phone.isEmpty()) {
-            Toast.makeText(this, "לא נמצא יומן שאפשר לכתוב אליו בטלפון.", Toast.LENGTH_LONG).show();
+            showNoPhoneCalendarDialog(); // stays on screen (unlike a Toast) and explains how to sync Outlook
             return;
         }
         showCalendarsDialog(phone, new java.util.ArrayList<>(), true);
@@ -375,9 +375,14 @@ public class MainActivity extends Activity {
             TextView how = new TextView(this);
             String howLabel = "איך מפנים ליומן:";
             String howBody = " אומרים \"ביומן\" ואת שם היומן, למשל \"פגישה ביומן משפחה מחר בעשר\". בלי שם הפגישה נכתבת ליומן ברירת המחדל.";
-            SpannableString howText = new SpannableString(howLabel + howBody);
+            String outlookLabel = OUTLOOK_SHORT_LABEL;
+            String outlookBody = OUTLOOK_SHORT_BODY;
+            SpannableString howText = new SpannableString(howLabel + howBody + "\n" + outlookLabel + outlookBody);
             howText.setSpan(new StyleSpan(Typeface.BOLD), 0, howLabel.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             howText.setSpan(new ForegroundColorSpan(0xFF1B1F55), 0, howLabel.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            int outlookStart = howLabel.length() + howBody.length() + 1;
+            howText.setSpan(new StyleSpan(Typeface.BOLD), outlookStart, outlookStart + outlookLabel.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            howText.setSpan(new ForegroundColorSpan(0xFF1B1F55), outlookStart, outlookStart + outlookLabel.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             how.setText(howText);
             how.setTextSize(12.5f);
             how.setTextColor(0xFF2F3470);
@@ -443,6 +448,49 @@ public class MainActivity extends Activity {
                 render();
             });
         rtl(dlg.setOnDismissListener(d -> render()).show());
+    }
+
+    // ---- Outlook sync explanation (short, approved text) ----
+    static final String OUTLOOK_SYNC_LABEL = "איך מסנכרנים יומן Outlook:";
+    static final String OUTLOOK_SYNC_BODY = " ב־Outlook ← הגדרות ← החשבון ← הדליקו «סנכרון יומנים», וחזרו לכאן.";
+    static final String OUTLOOK_SHORT_LABEL = "ליומן Outlook:";
+    static final String OUTLOOK_SHORT_BODY = " הפעילו «סנכרון יומנים» בהגדרות Outlook וחברו «יומן המכשיר».";
+
+    /** Light-blue rounded info box, same style as the «איך מפנים ליומן» box in «יומנים». */
+    private TextView outlookSyncBox() {
+        TextView box = new TextView(this);
+        SpannableString t = new SpannableString(OUTLOOK_SYNC_LABEL + OUTLOOK_SYNC_BODY);
+        t.setSpan(new StyleSpan(Typeface.BOLD), 0, OUTLOOK_SYNC_LABEL.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        t.setSpan(new ForegroundColorSpan(0xFF1B1F55), 0, OUTLOOK_SYNC_LABEL.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        box.setText(t);
+        box.setTextSize(12.5f);
+        box.setTextColor(0xFF2F3470);
+        box.setLineSpacing(0, 1.15f);
+        box.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        box.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
+        box.setBackground(round(0xFFEEF0FB, dp(8)));
+        box.setPadding(dp(10), dp(8), dp(10), dp(8));
+        return box;
+    }
+
+    /** No writable phone calendar (e.g. Outlook calendar sync is off): a dialog that stays, with the Outlook sync explanation. */
+    private void showNoPhoneCalendarDialog() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL); box.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        box.setPadding(dp(20), dp(8), dp(20), 0);
+        TextView msg = new TextView(this);
+        msg.setText("לא נמצא יומן שאפשר לכתוב אליו בטלפון.");
+        msg.setTextSize(15f);
+        msg.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        msg.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
+        LinearLayout.LayoutParams msgLp = new LinearLayout.LayoutParams(-1, -2);
+        msgLp.bottomMargin = dp(10);
+        box.addView(msg, msgLp);
+        box.addView(outlookSyncBox(), new LinearLayout.LayoutParams(-1, -2));
+        ScrollView sv = new ScrollView(this); sv.addView(box);
+        rtl(new AlertDialog.Builder(this).setTitle("בחרו יומן")
+            .setView(sv)
+            .setPositiveButton("סגור", null).show());
     }
 
     /** Row text in «יומנים»: Google rows as before; phone rows say «בטלפון» and keep the account visible. */
