@@ -163,8 +163,19 @@ public class WhatsNewTest {
         assertEquals(List.of("2.62"), versions(WhatsNew.sections("2.61", "2.62", true)));
     }
 
+    @Test public void notesFor263MatchApprovedText() {
+        String[] n = WhatsNew.notesFor("2.63");
+        assertArrayEquals(new String[]{
+        "ביטול בחלון 5 השניות עובד תמיד, גם כשפותחים את ההגדרות",
+        "שחזור בטוח של טיוטה שנשארה אחרי סגירה של האפליקציה"
+        }, n);
+        assertArrayEquals(n, WhatsNew.notesFor("v2.63"));
+        assertSame(WhatsNew.NOTES_2_63, n);
+        assertEquals(List.of("2.63"), versions(WhatsNew.sections("2.62", "2.63", true)));
+    }
+
     @Test public void versionWithoutNotesShowsNothing() {
-        assertEquals(0, WhatsNew.notesFor("2.63").length);
+        assertEquals(0, WhatsNew.notesFor("2.64").length);
         assertEquals(0, WhatsNew.notesFor("2.49").length);
         assertEquals(0, WhatsNew.notesFor("").length);
         assertEquals(0, WhatsNew.notesFor(null).length);
@@ -267,7 +278,7 @@ public class WhatsNewTest {
         assertEquals(WhatsNew.Action.SHOW, WhatsNew.decide(63, 64, "2.50", "2.51", true));
         assertEquals(WhatsNew.Action.SHOW, WhatsNew.decide(60, 63, "2.49", "2.50", false)); // upgrade flag unused when pref exists
         // Current name has no notes of its own, but a skipped version in between does.
-        assertEquals(WhatsNew.Action.SHOW, WhatsNew.decide(63, 70, "2.50", "2.63", true));
+        assertEquals(WhatsNew.Action.SHOW, WhatsNew.decide(63, 70, "2.50", "2.64", true));
     }
 
     @Test public void downgradeStoresSilently() {
