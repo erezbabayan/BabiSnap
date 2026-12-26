@@ -118,6 +118,12 @@ final class WhatsNew {
         "הודעה ברורה עם שלבי הסנכרון כשאין יומן זמין במכשיר"
     };
 
+    /** Release notes for v2.63. Keyed in {@link #NOTES} as {@code "2.63"}. */
+    static final String[] NOTES_2_63 = {
+        "ביטול בחלון 5 השניות עובד תמיד, גם כשפותחים את ההגדרות",
+        "שחזור בטוח של טיוטה שנשארה אחרי סגירה של האפליקציה"
+    };
+
     /**
      * Ordered registry of versions that have notes, oldest first. This is the single place
      * to edit when a new release should appear in the dialog: add {@code NOTES_X_Y} above
@@ -140,6 +146,7 @@ final class WhatsNew {
         m.put("2.60", NOTES_2_60);
         m.put("2.61", NOTES_2_61);
         m.put("2.62", NOTES_2_62);
+        m.put("2.63", NOTES_2_63);
         NOTES = Collections.unmodifiableMap(m);
     }
 
