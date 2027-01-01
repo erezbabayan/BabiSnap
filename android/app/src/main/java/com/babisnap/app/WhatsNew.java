@@ -124,6 +124,12 @@ final class WhatsNew {
         "שחזור בטוח של טיוטה שנשארה אחרי סגירה של האפליקציה"
     };
 
+    /** Release notes for v2.64. Keyed in {@link #NOTES} as {@code "2.64"}. */
+    static final String[] NOTES_2_64 = {
+        "מנוע פענוח הקול עודכן לגרסה חדשה, לשיפור היציבות והאבטחה",
+        "כלי הבנייה והבדיקות של האפליקציה עודכנו לגרסאות חדשות"
+    };
+
     /**
      * Ordered registry of versions that have notes, oldest first. This is the single place
      * to edit when a new release should appear in the dialog: add {@code NOTES_X_Y} above
@@ -147,6 +153,7 @@ final class WhatsNew {
         m.put("2.61", NOTES_2_61);
         m.put("2.62", NOTES_2_62);
         m.put("2.63", NOTES_2_63);
+        m.put("2.64", NOTES_2_64);
         NOTES = Collections.unmodifiableMap(m);
     }
 
